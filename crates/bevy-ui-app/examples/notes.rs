@@ -69,7 +69,7 @@ const DELETE: egui::KeyboardShortcut =
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins.set(bevy_ui_app::window_plugin("Notes")))
-        .add_plugins(BevyUiPlugin::new("notes"))
+        .add_plugins(BevyUiPlugin::new("notes").persist(true))
         .init_resource::<Notes>()
         .add_systems(UiPass, ui.after(BevyUiSet))
         .run();

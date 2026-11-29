@@ -220,13 +220,17 @@ pub fn show(
     // The handle: a hairline, an accent line while pointed at or dragged, and a ring while it has keyboard focus.
     let painter = ui.painter_at(rects.handle);
     let c = rects.handle.center();
-    let (line, w) = if resp.dragged() || resp.hovered() {
+    // The macOS divider is a plain hairline (an NSSplitView thin divider): no hover band, no accent line, no grip. The cursor still
+    // changes over it.
+    let native_hairline = tokens.is_macos_family();
+    let live = (resp.dragged() || resp.hovered()) && !native_hairline;
+    let (line, w) = if live {
         (rgb(tokens.accent), 2.0)
     } else {
         (rgb(tokens.line), 1.0)
     };
     // A 4 px hover zone: a solid band centred on the divider while it is pointed at or dragged, so the wide hit area is visible.
-    if resp.dragged() || resp.hovered() {
+    if live {
         let band = match dir {
             SplitDir::Row => {
                 Rect::from_center_size(c, egui::vec2(HOVER_ZONE, rects.handle.height()))
@@ -247,6 +251,9 @@ pub fn show(
     }
     // The grip: three dots along the divider's middle, in the control border, so the handle reads as one at rest.
     for k in -1..=1 {
+        if native_hairline {
+            break;
+        }
         let d = k as f32 * GRIP_STEP;
         let at = match dir {
             SplitDir::Row => egui::pos2(c.x, c.y + d),

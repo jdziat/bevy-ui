@@ -478,7 +478,7 @@ pub const LIGHT_TERMINAL_GNOME: (Rgb, Rgb) = (hex(0xffffff), hex(0x241f31));
 /// Whether the macOS skin in the Dark and Light themes wears the flat overlay (`Tokens::macos_flat`). Off in the foundation unit:
 /// the overlay, its flag and the family accessors exist and are tested, but no pair selects it, so every capture is as before. The
 /// unit that makes the kit draw the flat look flips it.
-pub const MACOS_FLAT_ENABLED: bool = false;
+pub const MACOS_FLAT_ENABLED: bool = true;
 
 /// The exact system blue for rings, links and the toggle track in the flat look (spec g5 1.8): dark and light.
 pub const MACOS_RING: (Rgb, Rgb) = (hex(0x0a84ff), hex(0x007aff));
@@ -2026,6 +2026,7 @@ mod macos_glass_tests {
                         && !Tokens::uses_gnome_flat(skin, theme)
                         && !Tokens::uses_windows_fluent(skin, theme)
                         && !Tokens::uses_kde_flat(skin, theme)
+                        && !Tokens::uses_macos_flat(skin, theme)
                     {
                         assert_eq!(
                             t,
@@ -2241,6 +2242,8 @@ mod gnome_flat_tests {
                             Tokens::windows_fluent(theme)
                         } else if Tokens::uses_kde_flat(skin, theme) {
                             Tokens::kde_flat(theme)
+                        } else if Tokens::uses_macos_flat(skin, theme) {
+                            Tokens::macos_flat(theme)
                         } else {
                             Tokens::for_theme(theme, translucent)
                         };
@@ -2481,6 +2484,8 @@ mod windows_fluent_tests {
                             Tokens::gnome_flat(theme)
                         } else if Tokens::uses_kde_flat(skin, theme) {
                             Tokens::kde_flat(theme)
+                        } else if Tokens::uses_macos_flat(skin, theme) {
+                            Tokens::macos_flat(theme)
                         } else {
                             Tokens::for_theme(theme, translucent)
                         };
@@ -2738,6 +2743,8 @@ mod kde_flat_tests {
                             Tokens::gnome_flat(theme)
                         } else if Tokens::uses_windows_fluent(skin, theme) {
                             Tokens::windows_fluent(theme)
+                        } else if Tokens::uses_macos_flat(skin, theme) {
+                            Tokens::macos_flat(theme)
                         } else {
                             Tokens::for_theme(theme, translucent)
                         };
@@ -3139,14 +3146,19 @@ mod macos_flat_tests {
 
     const FLAT: [Theme; 2] = [Theme::Dark, Theme::Light];
 
-    /// While the flat overlay is off, plain macOS Dark and Light are not in the macOS family: no glass geometry, no glass material.
+    /// The flat overlay is on: macOS Dark and Light are in the macOS family (its geometry) and have no glass material.
     #[test]
-    fn plain_macos_dark_and_light_are_outside_the_family_while_the_flat_overlay_is_off() {
+    fn macos_dark_and_light_are_the_flat_look() {
         for theme in FLAT {
             let t = Tokens::for_look(theme, false, Skin::MacOs);
             assert!(
-                !t.is_macos_family() && !t.macos_glass && !t.macos_flat,
+                t.is_macos_family() && t.macos_flat && !t.macos_glass,
                 "{theme:?}"
+            );
+            assert_eq!(
+                t,
+                Tokens::macos_flat(theme),
+                "{theme:?} is the constructor's look"
             );
         }
     }
@@ -3171,10 +3183,10 @@ mod macos_flat_tests {
     }
 
     #[test]
-    fn the_overlay_is_off_in_this_unit_and_the_selector_truth_table_holds() {
+    fn the_overlay_is_on_and_the_selector_truth_table_holds() {
         assert!(
-            !MACOS_FLAT_ENABLED,
-            "the foundation unit ships the overlay off"
+            MACOS_FLAT_ENABLED,
+            "macOS gets its own flat look by default"
         );
         for skin in Skin::all() {
             for theme in Theme::all() {
@@ -3184,7 +3196,11 @@ mod macos_flat_tests {
                     Tokens::uses_macos_flat(skin, theme),
                     MACOS_FLAT_ENABLED && pair
                 );
-                assert!(!Tokens::uses_macos_flat(skin, theme), "off while disabled");
+                assert_eq!(
+                    Tokens::uses_macos_flat(skin, theme),
+                    pair,
+                    "on for the pair only"
+                );
                 // The flat pair and the glass pair never overlap.
                 assert!(
                     !(Tokens::macos_flat_pair(skin, theme)
@@ -3195,18 +3211,26 @@ mod macos_flat_tests {
     }
 
     #[test]
-    fn every_pair_is_bit_identical_to_the_look_before_the_unit() {
+    fn every_pair_but_macos_dark_and_light_is_bit_identical_to_the_look_before_the_unit() {
         for skin in Skin::all() {
             for theme in Theme::all() {
                 for translucent in [false, true] {
-                    let mut now = Tokens::for_look(theme, translucent, skin);
-                    // The one field the unit adds to a pair that had none: it is the theme's glass-ness, set in `for_theme`.
+                    let now = Tokens::for_look(theme, translucent, skin);
                     assert_eq!(now.glass_material, theme.is_glass());
-                    assert!(!now.macos_flat, "{} {}", skin.id(), theme.id());
-                    let was = before(theme, translucent, skin);
-                    assert_eq!(was.glass_material, theme.is_glass());
-                    now.macos_flat = false;
-                    assert_eq!(now, was, "{} {} {translucent}", skin.id(), theme.id());
+                    let pair = Tokens::macos_flat_pair(skin, theme);
+                    assert_eq!(now.macos_flat, pair, "{} {}", skin.id(), theme.id());
+                    if pair {
+                        assert_eq!(
+                            now,
+                            Tokens::macos_flat(theme),
+                            "{} {}",
+                            skin.id(),
+                            theme.id()
+                        );
+                    } else {
+                        let was = before(theme, translucent, skin);
+                        assert_eq!(now, was, "{} {} {translucent}", skin.id(), theme.id());
+                    }
                     // The metrics of the family are the metrics of the glass pair.
                     let m = skin.metrics();
                     assert_eq!(m.macos_family(), m.macos_glass());

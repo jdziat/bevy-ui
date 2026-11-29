@@ -3228,13 +3228,13 @@ mod tests {
         let mut want = vec!["accent", "accent_to", "selection", "user_accent"];
         want.sort_unstable();
         assert_eq!(d, want);
-        // On the macOS skin in Dark (no overlay) the inactive selection is tinted too.
+        // The macOS flat look keeps its grey inactive selection, as the GNOME flat one does.
         let mut w = diff_tokens(
             &Tokens::for_look(Theme::Dark, false, Skin::MacOs),
             &r.tokens(false, Skin::MacOs),
         );
         w.sort_unstable();
-        assert!(w.contains(&"selection_inactive"), "{w:?}");
+        assert!(!w.contains(&"selection_inactive"), "{w:?}");
         // The Windows Fluent look keeps its grey inactive selection, as the GNOME flat one does.
         let mut f = diff_tokens(
             &Tokens::for_look(Theme::Dark, false, Skin::Windows),

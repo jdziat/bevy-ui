@@ -33,6 +33,24 @@ pub fn row_marks(t: &Tokens, selected: bool, focused: bool, hovered: bool) -> Ro
             bar: None,
         };
     }
+    if selected && t.macos_flat {
+        // The macOS flat look, as a polished AppKit app draws a custom list (Prowl: `accentColor.opacity(0.18)` in a radius 5 shape):
+        // the accent at 18 percent over the pane while the list has the keyboard, the gray inactive fill when it does not. The text
+        // stays the theme's text. No bar, and no ring on the row (the focus ring of a list surrounds the whole list).
+        return RowMarks {
+            fill: Some(if focused {
+                crate::button::lerp(t.panel_top, t.accent, 0.18)
+            } else {
+                t.selection_inactive
+            }),
+            border: if t.theme == Theme::HighContrast {
+                Some((1.0, t.selection_border))
+            } else {
+                None
+            },
+            bar: None,
+        };
+    }
     if selected {
         // The GNOME flat pair (spec `g2-gnome.md` 5.2, 9.1): the selection is the one selection tint, with no bar and no spine.
         RowMarks {

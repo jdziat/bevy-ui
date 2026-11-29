@@ -2,7 +2,11 @@
 # Runs inside a virtual display AND a private session bus (see ../e2e.sh): starts the AT-SPI bus, the hello example, and reads its tree.
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export WAYLAND_DISPLAY= GTK_A11Y=atspi
-export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}"
+# Mesa's software Vulkan driver (lavapipe): its file is lvp_icd.json on some releases and lvp_icd.<arch>.json on others.
+if [ -z "$VK_ICD_FILENAMES" ]; then
+  VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -1)
+  export VK_ICD_FILENAMES
+fi
 export BEVY_UI_CONFIG_DIR="${E2E_OUT:-/tmp/bevy-ui-e2e}/cfg-atspi"
 LAUNCHER=$(ls /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launcher 2>/dev/null | head -1)
 [ -n "$LAUNCHER" ] || { echo "SKIP"; exit 0; }

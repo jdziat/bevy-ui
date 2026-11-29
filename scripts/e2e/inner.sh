@@ -6,7 +6,11 @@ EX="$ROOT/target/debug/examples"
 OUT="${E2E_OUT:-/tmp/bevy-ui-e2e}"
 mkdir -p "$OUT"
 export WAYLAND_DISPLAY=
-export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}"
+# Mesa's software Vulkan driver (lavapipe): its file is lvp_icd.json on some releases and lvp_icd.<arch>.json on others.
+if [ -z "$VK_ICD_FILENAMES" ]; then
+  VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -1)
+  export VK_ICD_FILENAMES
+fi
 FAILS=0
 ok()   { echo "ok    $1"; }
 fail() { echo "FAIL  $1"; FAILS=$((FAILS+1)); }
@@ -121,6 +125,14 @@ else
   done
 fi
 
+if [ "$FAILS" -gt 0 ]; then
+  echo
+  echo "--- diagnostics (a failed run needs the app's own words) ---"
+  echo "VK_ICD_FILENAMES=$VK_ICD_FILENAMES"; ls /usr/share/vulkan/icd.d/ 2>&1 | head
+  for l in hello gallery notes; do
+    [ -f "$OUT/$l.log" ] && { echo "--- $l.log (last 25 lines)"; tail -25 "$OUT/$l.log" | sed 's/\x1b\[[0-9;]*m//g'; }
+  done
+fi
 echo
 echo "e2e: $FAILS failed"
 exit $FAILS

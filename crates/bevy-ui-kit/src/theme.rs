@@ -1439,11 +1439,17 @@ mod tests {
                 let ctx = egui::Context::default();
                 let t = Tokens::for_look(theme, false, skin);
                 apply(&ctx, &t, &skin.metrics(), 1.0, false);
-                // No pair wears the flat overlay while it is off; the family is the glass pair alone.
-                assert!(!is_macos_flat(&ctx), "{} {}", skin.id(), theme.id());
+                // The flat overlay is the macOS skin in Dark or Light; the family is that and the glass pair.
+                assert_eq!(
+                    is_macos_flat(&ctx),
+                    Tokens::uses_macos_flat(skin, theme),
+                    "{} {}",
+                    skin.id(),
+                    theme.id()
+                );
                 assert_eq!(
                     is_macos_family(&ctx),
-                    Tokens::uses_macos_glass(skin, theme),
+                    Tokens::uses_macos_glass(skin, theme) || Tokens::uses_macos_flat(skin, theme),
                     "{} {}",
                     skin.id(),
                     theme.id()
@@ -1466,35 +1472,41 @@ mod tests {
         }
     }
 
-    /// While `MACOS_FLAT_ENABLED` is off, the family is exactly the glass pair: plain macOS Dark and Light keep the plain
-    /// `Skin::MacOs.metrics()` (radii, control heights, font and caption sizes), so no geometry widens.
+    /// The family is the glass pair and the flat look (the macOS skin in Dark or Light): both get the family's metrics (radii, control
+    /// heights, font and caption sizes), and no other skin does.
     #[test]
-    fn the_macos_family_equals_the_glass_pair_and_plain_macos_keeps_its_metrics() {
+    fn the_macos_family_is_the_glass_pair_and_the_flat_look_and_gets_the_family_metrics() {
         for skin in Skin::all() {
             for theme in Theme::all() {
                 let t = Tokens::for_look(theme, false, skin);
                 assert_eq!(
                     t.is_macos_family(),
-                    t.macos_glass,
+                    t.macos_glass || t.macos_flat,
                     "{} {}",
                     skin.id(),
                     theme.id()
                 );
-                assert!(!t.macos_flat, "{} {}", skin.id(), theme.id());
+                // Every macOS pair is in the family but High Contrast, which keeps its own look on every skin.
+                assert_eq!(
+                    t.is_macos_family(),
+                    skin == Skin::MacOs && theme != Theme::HighContrast,
+                    "{} {}",
+                    skin.id(),
+                    theme.id()
+                );
             }
         }
         for theme in [Theme::Dark, Theme::Light] {
             let ctx = egui::Context::default();
             let t = Tokens::for_look(theme, false, Skin::MacOs);
-            assert!(!t.is_macos_family() && !t.macos_glass);
+            assert!(t.is_macos_family() && t.macos_flat && !t.macos_glass);
             apply(&ctx, &t, &Skin::MacOs.metrics(), 1.0, false);
             let got = skin_metrics(&ctx).unwrap();
-            let want = floored(&Skin::MacOs.metrics());
+            let want = floored(&Skin::MacOs.metrics().macos_family());
             assert_eq!(got, want, "{}", theme.id());
-            assert_eq!(got.radius_control, want.radius_control);
-            assert_eq!(got.control_height, want.control_height);
-            assert_eq!(got.font_size_small, want.font_size_small);
-            assert!(!is_macos_family(&ctx));
+            assert_eq!(got.control_height, 22.0);
+            assert_eq!(got.font_size_small, 11.0);
+            assert!(is_macos_family(&ctx) && is_macos_flat(&ctx));
         }
     }
 
@@ -1514,6 +1526,8 @@ mod tests {
                     skin.metrics().windows_fluent()
                 } else if Tokens::uses_kde_flat(skin, theme) {
                     skin.metrics().kde_flat()
+                } else if Tokens::uses_macos_flat(skin, theme) {
+                    skin.metrics().macos_family()
                 } else {
                     skin.metrics()
                 };
@@ -2057,7 +2071,9 @@ mod tests {
                     1.0,
                     false,
                 );
-                let glass = Tokens::uses_macos_glass(skin, theme);
+                // The glass pair and the flat look share the macOS caption scale.
+                let glass =
+                    Tokens::uses_macos_glass(skin, theme) || Tokens::uses_macos_flat(skin, theme);
                 let want12 = if glass {
                     11.0
                 } else if Tokens::uses_gnome_flat(skin, theme) {

@@ -669,28 +669,15 @@ pub fn disabled_text(t: &Tokens, fill: Rgb) -> Rgb {
 // solid colour for the contrast tests: the layers composited over the content pane (`Tokens::panel_top`). Only `Tokens.macos_glass`
 // switches any of this on; every other skin and theme keeps the code above unchanged.
 
-/// The Primary fill in the dark glass theme: a muted system blue. The system accent `#0a84ff` stays the colour of tints, the
-/// selection and the focus ring, but white text on it is 3.65:1, under this project's 4.5:1 text bar, and the first fix for that
-/// (`#0a6cdc`, HSL saturation 91 percent) read as a hard saturated blue on a real desktop. The fill is the same hue (215 degrees,
-/// the Apple blue) with its saturation brought down to 58 percent and its lightness raised only as far as hover allows: hover is
-/// 6 percent white over it, so the rest fill is the lightest that keeps white at 4.5:1 at hover.
-///
-/// | candidate (dark) | HSL saturation | white at rest | at hover | pressed |
-/// |---|---|---|---|---|
-/// | `#0a6cdc` (round 4) | 91 % | 5.01 | 4.53 | 5.94 |
-/// | `#3b78cc` | 59 % | 4.43 | 3.99 (fails) | 5.27 |
-/// | `#2f6fc7` | 62 % | 4.98 | 4.44 (fails) | 5.88 |
-/// | `#3470c4` | 58 % | 4.93 | 4.39 (fails) | 5.82 |
-/// | `#336dbf` (chosen) | 58 % | 5.15 | 4.57 | 6.07 |
-///
-/// The tinted look (accent at 0.16 over the surface, accent coloured label) was worked out and not taken: `#0a84ff` on that tint is
-/// 3.53:1 over the pane and 3.13:1 over a card (light: 3.27 and 2.96), under the 4.5:1 text bar, and a tint is no louder than a
-/// Secondary fill, so it would not read as the one primary action. Tertiary 3:1 floor: this fill is 3.01:1 against the dark pane.
-pub const GLASS_PRIMARY_DARK: Rgb = [0x33, 0x6d, 0xbf];
-/// The Primary fill in the light glass theme: `#386ebb`, hue 215 degrees, HSL saturation 54 percent (round 4: `#0062cc`, 100
-/// percent). White on it is 5.10:1 at rest, 4.53:1 at hover (hover moves towards white in both themes) and 6.02:1 pressed. It is
-/// the softest blue of the family that keeps 4.5:1 at hover: `#3c6eb5` (50 percent) is 4.55 and greyer, `#3470c4` is 4.39 (fails).
-pub const GLASS_PRIMARY_LIGHT: Rgb = [0x38, 0x6e, 0xbb];
+/// The Primary fill in the dark glass theme: a solid, vivid blue (`#0a63ff`), the look of AppKit's prominent button (`.borderedProminent`,
+/// `.glassProminent`) which polished macOS apps use for the one main action (Prowl uses it for every primary action). White on it is
+/// 4.95:1 at rest and 4.54:1 at hover (hover moves towards white in the dark theme), and it is 3.17:1 against the dark pane (the 3:1
+/// bar for a control's edge). Apple's own system blue `#0a84ff` is 3.65:1 under white text, under the 4.5:1 bar, so this is the same
+/// hue a step deeper.
+pub const GLASS_PRIMARY_DARK: Rgb = [0x0a, 0x63, 0xff];
+/// The Primary fill in the light glass theme: `#0066d6`. White on it is 5.42:1 at rest, 5.97:1 at hover (hover moves towards black in the
+/// light theme) and 7.00:1 pressed.
+pub const GLASS_PRIMARY_LIGHT: Rgb = [0x00, 0x66, 0xd6];
 /// Hover moves a fill by 6 percent (white over a dark theme, black over a light one; `fit_layer` lowers it for the one text colour,
 /// the light Danger red, that only keeps 4.5:1 on so dark a fill); pressed lays 10 percent black over the hover fill.
 pub const GLASS_HOVER_STEP: f32 = 0.06;
@@ -898,6 +885,7 @@ pub fn glass_tint_alpha(t: &Tokens) -> f32 {
 fn glass_text(t: &Tokens, kind: Kind) -> Rgb {
     match kind {
         Kind::Danger => glass_danger_text(t),
+        Kind::Primary => [255; 3],
         _ => t.text,
     }
 }
@@ -924,7 +912,7 @@ fn fit_layer(t: &Tokens, kind: Kind, base: &[Layer], ink: Rgb, want: f32) -> f32
     0.0
 }
 
-/// The layers a button of `kind` paints in `state`, bottom first. Primary is one opaque layer. Secondary and Danger rest on
+/// The layers a button of `kind` paints in `state`, bottom first. Primary is one opaque layer (`glass_primary`). Secondary and Danger rest on
 /// `glass_secondary_layer`, Ghost on nothing. Hover adds a step, pressed black over the hover.
 pub fn glass_layers(t: &Tokens, kind: Kind, state: State) -> Vec<Layer> {
     let level = match state {
@@ -933,10 +921,10 @@ pub fn glass_layers(t: &Tokens, kind: Kind, state: State) -> Vec<Layer> {
         _ => 0,
     };
     if kind == Kind::Primary {
-        // Prominent glass (spec `g1-macos-glass.md` 11.6): the neutral glass of a Secondary button with the accent laid over it at
-        // `glass_tint_alpha`, so the capsule is a tinted translucent one and never a saturated flat fill. Hover and pressed add the
-        // same white and black steps every glass control takes.
-        let mut layers = vec![glass_secondary_layer(t), (t.accent, glass_tint_alpha(t))];
+        // Prominent (`.glassProminent`, `.borderedProminent`): one opaque, vivid fill with a white label, so the main action reads at
+        // a glance. A translucent tint over the neutral glass desaturates to a dull blue (Prowl's own sidebar notes that glass and
+        // vibrant materials desaturate colour, and uses solid fills where colour matters). Hover and pressed add the usual steps.
+        let mut layers = vec![(glass_primary(t), 1.0)];
         if level >= 1 {
             layers.push((glass_ink(t), GLASS_HOVER_STEP));
         }

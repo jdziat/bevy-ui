@@ -128,27 +128,23 @@ fn the_two_blues_and_their_ratios() {
         contrast([255; 3], d.accent) < 4.5,
         "white on the dark system blue is 3.65:1"
     );
-    assert_eq!(button::glass_primary(&d), [0x33, 0x6d, 0xbf]);
-    assert_eq!(button::glass_primary(&l), [0x38, 0x6e, 0xbb]);
-    // Round 5 B1: the fill is a muted system blue. Table (white on the fill, rest / hover / pressed; HSL saturation, hue):
-    //   round 4 dark  #0a6cdc  S 91 %  5.01 / 4.53 / 5.94    round 4 light #0062cc  S 100 %  5.80 / 5.22 / 6.80 (hover is towards white)
-    //   candidates that fail at hover: #3b78cc 4.43 / 3.99, #2f6fc7 4.98 / 4.44, #3470c4 4.93 / 4.39
-    //   chosen dark   #336dbf  S 58 %  5.15 / 4.57 / 6.07    chosen light  #386ebb  S 54 %  5.10 / 4.53 / 6.02   (hue 215 both)
-    // The tinted look (accent at 0.16 over the surface, accent label) reads 3.53:1 over the dark pane, 3.27:1 over the light one.
-    for (t, old, max_sat) in [
-        (&d, [0x0a, 0x6c, 0xdc], 0.60),
-        (&l, [0x00, 0x62, 0xcc], 0.60),
-    ] {
+    assert_eq!(button::glass_primary(&d), [0x0a, 0x63, 0xff]);
+    assert_eq!(button::glass_primary(&l), [0x00, 0x66, 0xd6]);
+    // The fill is a vivid, solid system blue, as AppKit's prominent button is (`.borderedProminent` / `.glassProminent`, which a polished
+    // app like Prowl uses for every primary action). Round 5 B1 had made it a muted blue (saturation 54 to 58 percent) and then the
+    // code drew a translucent tint over neutral glass, a dull blue that did not read as the one main action; this reverses both.
+    // White on the fill, rest / hover / pressed: dark #0a63ff 4.95 / 4.54 / 5.19, light #0066d6 5.42 / 5.97 / 7.00 (hover is towards
+    // white in the dark theme and towards black in the light one). Apple's own #0a84ff is 3.65 under white, so these are a step deeper.
+    for (t, min_sat) in [(&d, 0.85), (&l, 0.85)] {
         let fill = button::glass_primary(t);
         let (hue, _, sat) = hsl(fill);
-        let (old_hue, _, old_sat) = hsl(old);
         assert!(
-            sat <= max_sat && sat < old_sat - 0.25,
-            "{}: saturation {sat:.2} (round 4: {old_sat:.2})",
+            sat >= min_sat,
+            "{}: saturation {sat:.2} is not vivid",
             t.theme.id()
         );
         assert!(
-            (hue - old_hue).abs() < 6.0 && (205.0..=220.0).contains(&hue),
+            (205.0..=220.0).contains(&hue),
             "{}: hue {hue:.0} must stay the Apple blue",
             t.theme.id()
         );
@@ -184,29 +180,29 @@ fn the_two_blues_and_their_ratios() {
                 "{} Primary {st:?}: {ratio:.2}:1",
                 t.theme.id()
             );
-            // Prominent glass (spec 11.6.1): the label is the theme's own text colour, on a tint of the accent over neutral glass.
-            assert_eq!(lk.text, t.text, "{} Primary {st:?}: one ink", t.theme.id());
+            // Prominent glass: a white label on the solid vivid fill, one ink for icon and label.
+            assert_eq!(
+                lk.text,
+                [255; 3],
+                "{} Primary {st:?}: one ink",
+                t.theme.id()
+            );
             assert_eq!(lk.edge, None, "no stroke");
         }
     }
-    // The Primary fill is a translucent tint, never the flat accent slab: it has the accent's hue but a fraction of its strength.
+    // The Primary fill is one opaque, vivid layer: the pane does not show through, and it stands well clear of the pane.
     for t in [&d, &l] {
         let fill = button::stack(&button::glass_layers(t, Kind::Primary, State::Rest));
         assert!(
-            fill.1 < 0.8,
-            "{}: translucent, the pane shows through",
+            fill.1 >= 0.99,
+            "{}: opaque, so the blue is not desaturated by what is behind it",
             t.theme.id()
         );
-        let flat = button::over(fill, t.panel_top);
-        // A tint: a long way from the accent itself (a flat slab would be within a few percent of it).
+        let solid = button::over(fill, t.panel_top);
+        assert_eq!(solid, button::glass_primary(t), "{}", t.theme.id());
         assert!(
-            contrast(flat, t.accent) >= 1.5,
-            "{}: the Primary fill {flat:?} is the accent slab",
-            t.theme.id()
-        );
-        assert!(
-            contrast(flat, t.panel_top) >= 1.3 && contrast(flat, t.panel_top) < 3.0,
-            "{}: a tint over the pane, not a block",
+            contrast(solid, t.panel_top) >= 3.0,
+            "{}: the Primary fill {solid:?} reads as a control against the pane",
             t.theme.id()
         );
     }
@@ -639,6 +635,7 @@ fn every_other_skin_and_theme_keeps_its_strokes_and_flat_fills() {
             if !Tokens::uses_gnome_flat(skin, th)
                 && !Tokens::uses_windows_fluent(skin, th)
                 && !Tokens::uses_kde_flat(skin, th)
+                && !Tokens::uses_macos_flat(skin, th)
             {
                 assert_eq!(
                     button::look(&t, Kind::Secondary, State::Rest),
@@ -937,7 +934,10 @@ fn a_selected_row_is_the_overlay_selection_with_no_bar_and_no_stroke() {
 fn other_pairs_keep_the_bar_and_the_solid_selection() {
     for skin in Skin::all() {
         for th in Theme::all() {
-            if Tokens::uses_macos_glass(skin, th) || Tokens::uses_gnome_flat(skin, th) {
+            if Tokens::uses_macos_glass(skin, th)
+                || Tokens::uses_gnome_flat(skin, th)
+                || Tokens::uses_macos_flat(skin, th)
+            {
                 continue;
             }
             let t = Tokens::for_look(th, false, skin);
@@ -945,6 +945,33 @@ fn other_pairs_keep_the_bar_and_the_solid_selection() {
             assert_eq!(m.fill, Some(t.segment), "{} {}", skin.id(), th.id());
             assert_eq!(m.bar, Some(t.accent), "{} {}", skin.id(), th.id());
         }
+    }
+}
+
+#[test]
+fn the_macos_flat_selection_is_an_accent_tint_with_the_themes_text_and_no_bar() {
+    for th in [Theme::Dark, Theme::Light] {
+        let t = Tokens::for_look(th, false, Skin::MacOs);
+        assert!(t.macos_flat);
+        // With the keyboard: the accent at 18 percent over the pane (a polished AppKit app's custom list), no bar, no ring on the row.
+        let focused = list::row_marks(&t, true, true, false);
+        let tint = button::lerp(t.panel_top, t.accent, 0.18);
+        assert_eq!(focused.fill, Some(tint), "{}", th.id());
+        assert_eq!(focused.bar, None, "{}: macOS has no accent bar", th.id());
+        assert_eq!(focused.border, None, "{}: no ring on the row", th.id());
+        // The theme's own text reads on the tint and on the gray inactive fill.
+        assert!(
+            contrast(t.text, tint) >= 4.5,
+            "{}: text on the tint",
+            th.id()
+        );
+        let idle = list::row_marks(&t, true, false, false);
+        assert_eq!(idle.fill, Some(t.selection_inactive), "{}", th.id());
+        assert!(
+            contrast(t.text, t.selection_inactive) >= 4.5,
+            "{}: text on the gray",
+            th.id()
+        );
     }
 }
 

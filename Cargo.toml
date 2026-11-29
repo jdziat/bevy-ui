@@ -7,3 +7,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 license = "MIT"
+
+# Debug info is most of the size of a Bevy test binary (the kit has ~20 of them). Line tables keep backtraces readable.
+[profile.dev]
+debug = "line-tables-only"

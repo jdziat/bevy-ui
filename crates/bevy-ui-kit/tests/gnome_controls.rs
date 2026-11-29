@@ -281,6 +281,7 @@ fn every_other_pair_is_untouched() {
             if Tokens::uses_gnome_flat(skin, th)
                 || Tokens::uses_windows_fluent(skin, th)
                 || Tokens::uses_kde_flat(skin, th)
+                || Tokens::uses_macos_flat(skin, th)
             {
                 continue;
             }

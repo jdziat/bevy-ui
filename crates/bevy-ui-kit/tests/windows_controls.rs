@@ -374,7 +374,10 @@ fn every_other_pair_is_untouched() {
     for skin in Skin::all() {
         for th in Theme::all() {
             // The KDE Breeze pair has its own controls (`kde_controls.rs`).
-            if Tokens::uses_windows_fluent(skin, th) || Tokens::uses_kde_flat(skin, th) {
+            if Tokens::uses_windows_fluent(skin, th)
+                || Tokens::uses_kde_flat(skin, th)
+                || Tokens::uses_macos_flat(skin, th)
+            {
                 continue;
             }
             let t = Tokens::for_look(th, false, skin);
