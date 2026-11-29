@@ -9,7 +9,7 @@ use crate::button::{Button, Kind, Motion};
 use crate::egui::{self, Align, Layout, Sense, Ui, Vec2};
 use crate::icons::Icon;
 use crate::pane::rgb;
-use bevy_ui_core::tokens::Tokens;
+use bevy_ui_core::tokens::{Rgb, Tokens};
 
 /// The height of the toolbar row in the floating look: a Large control (28) with 8 px above and below.
 pub const HEIGHT: f32 = 44.0;
@@ -130,30 +130,37 @@ impl<'a> Toolbar<'a> {
             let size = Vec2::new(g.size().x + 28.0, 26.0);
             let r = egui::Rect::from_center_size(bar.center(), size);
             let p = ui.painter();
-            p.rect_filled(r, size.y / 2.0, rgb(t.card));
-            p.rect_stroke(
-                r,
-                size.y / 2.0,
-                egui::Stroke::new(1.0, rgb(t.line)),
-                egui::StrokeKind::Inside,
-            );
+            p.rect_filled(r, size.y / 2.0, rgb(capsule_fill(t)));
             p.galley(
                 egui::pos2(r.left() + 14.0, r.center().y - g.size().y / 2.0),
                 g,
                 rgb(t.text_dim),
             );
         }
-        // The trailing group is laid out right to left, so its last item ends at the window's right edge.
+        // The trailing group is one capsule holding flat items (Prowl's Run, Build, Check, Test): the capsule is drawn behind them once
+        // their extent is known, so the items themselves carry no fill.
+        let bg = ui.painter().add(egui::Shape::Noop);
         let mut right = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(bar.shrink2(Vec2::new(8.0, 0.0)))
+                .max_rect(bar.shrink2(Vec2::new(14.0, 0.0)))
                 .layout(Layout::right_to_left(Align::Center)),
         );
-        right.spacing_mut().item_spacing.x = 8.0;
+        right.spacing_mut().item_spacing.x = 2.0;
         for it in self.trailing.iter().rev() {
-            if self.button(&mut right, t, motion, Kind::Secondary, it, false) {
+            if self.button(&mut right, t, motion, Kind::Ghost, it, false) {
                 out.pressed = Some(it.name.to_string());
             }
+        }
+        if !self.trailing.is_empty() {
+            let used = right.min_rect();
+            let cap = egui::Rect::from_center_size(
+                used.center(),
+                Vec2::new(used.width() + 12.0, HEIGHT - 12.0),
+            );
+            ui.painter().set(
+                bg,
+                egui::Shape::rect_filled(cap, cap.height() / 2.0, rgb(capsule_fill(t))),
+            );
         }
         out
     }
@@ -183,6 +190,11 @@ impl<'a> Toolbar<'a> {
     }
 }
 
+/// The fill of a toolbar capsule: the pane colour one step toward the text, so it reads as a recessed group on the ground.
+pub fn capsule_fill(t: &Tokens) -> Rgb {
+    crate::button::lerp(t.card, t.text, 0.05)
+}
+
 /// A rounded text capsule with an optional action icon at its right: the toolbar's title.
 fn pill(ui: &mut Ui, t: &Tokens, text: &str, action: Option<Icon>) -> bool {
     let font = crate::theme::semibold_font(ui.ctx(), crate::theme::sizes(ui.ctx()).body);
@@ -195,17 +207,11 @@ fn pill(ui: &mut Ui, t: &Tokens, text: &str, action: Option<Icon>) -> bool {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
     let p = ui.painter();
     let fill = if resp.hovered() {
-        crate::button::lerp(t.card, t.text, 0.06)
+        crate::button::lerp(capsule_fill(t), t.text, 0.06)
     } else {
-        t.card
+        capsule_fill(t)
     };
     p.rect_filled(rect, size.y / 2.0, rgb(fill));
-    p.rect_stroke(
-        rect,
-        size.y / 2.0,
-        egui::Stroke::new(1.0, rgb(t.line)),
-        egui::StrokeKind::Inside,
-    );
     p.galley(
         egui::pos2(rect.left() + 14.0, rect.center().y - g.size().y / 2.0),
         g,

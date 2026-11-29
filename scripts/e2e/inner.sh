@@ -115,6 +115,27 @@ sleep 11; shot "$OUT/dlg-0.png"; python3 -I "$ROOT/scripts/e2e/click.py" 296,70 
 before=$(region_rgb "$OUT/dlg-0.png" 460x70+620+640); after=$(region_rgb "$OUT/dlg-1.png" 460x70+620+640)
 [ "$before" != "$after" ]; check "Open without a D-Bus session shows an error toast" $?
 
+# 7b. The Prowl-style shell on the macOS look: toolbar, floating sidebar and cards draw, and a card click marks that card.
+rm -rf "$OUT/cfg-s"; mkdir -p "$OUT/cfg-s"
+BEVY_UI_CONFIG_DIR="$OUT/cfg-s" BEVY_UI_DESKTOP=macos "$EX/shell" > "$OUT/shell.log" 2>&1 & PID=$!
+sleep 11; shot "$OUT/shell-0.png"
+panics=$(panics_in "$OUT/shell.log")
+# Floating means the window ground is darker than the plain app background (30 in the dark macOS look), so the panels stand clear of
+# it. The example's own margin leaves bare ground at the edge either way; what only `surface::floats` changes is that ground's colour.
+edge=$(region_rgb "$OUT/shell-0.png" 4x40+1+500)       # beside the sidebar, at the window edge
+inside=$(region_rgb "$OUT/shell-0.png" 40x40+120+640)  # inside the sidebar panel (below its rows)
+set -- $edge; ground_r=$1; set -- $inside; panel_r=$1
+[ "$ground_r" -lt 24 ] && [ "$ground_r" -lt "$panel_r" ]; check "macOS shell: the ground is darker than the panels ($edge vs $inside)" $?
+tb=$(region_rgb "$OUT/shell-0.png" 12x24+742+48)       # the left edge of the action capsule
+bare=$(region_rgb "$OUT/shell-0.png" 90x24+400+48)     # bare toolbar between the pills
+[ "$tb" != "$bare" ]; check "macOS shell: the toolbar draws its capsule actions" $?
+before=$(region_rgb "$OUT/shell-0.png" 6x20+280+103)   # the second card's header
+python3 -I "$ROOT/scripts/e2e/click.py" 900,103 >/dev/null; sleep 1; shot "$OUT/shell-1.png"
+after=$(region_rgb "$OUT/shell-1.png" 6x20+280+103)
+[ "$before" != "$after" ]; check "macOS shell: clicking a card header moves the selection (first card unmarks)" $?
+stop
+check "macOS shell ran without a panic" "$panics"
+
 # 8. The screen reader bridge: a real AT-SPI client (what Orca uses) reads the app's tree and finds named, role-correct controls.
 tree=$(dbus-run-session -- "$ROOT/scripts/e2e/atspi.sh" 2>/dev/null)
 if [ "$tree" = "SKIP" ] || ! command -v dbus-run-session >/dev/null; then

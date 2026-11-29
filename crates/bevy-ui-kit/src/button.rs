@@ -885,7 +885,6 @@ pub fn glass_tint_alpha(t: &Tokens) -> f32 {
 fn glass_text(t: &Tokens, kind: Kind) -> Rgb {
     match kind {
         Kind::Danger => glass_danger_text(t),
-        Kind::Primary => [255; 3],
         _ => t.text,
     }
 }
@@ -912,7 +911,7 @@ fn fit_layer(t: &Tokens, kind: Kind, base: &[Layer], ink: Rgb, want: f32) -> f32
     0.0
 }
 
-/// The layers a button of `kind` paints in `state`, bottom first. Primary is one opaque layer (`glass_primary`). Secondary and Danger rest on
+/// The layers a button of `kind` paints in `state`, bottom first. Primary is the Secondary glass with one more step of ink. Secondary and Danger rest on
 /// `glass_secondary_layer`, Ghost on nothing. Hover adds a step, pressed black over the hover.
 pub fn glass_layers(t: &Tokens, kind: Kind, state: State) -> Vec<Layer> {
     let level = match state {
@@ -921,10 +920,9 @@ pub fn glass_layers(t: &Tokens, kind: Kind, state: State) -> Vec<Layer> {
         _ => 0,
     };
     if kind == Kind::Primary {
-        // Prominent (`.glassProminent`, `.borderedProminent`): one opaque, vivid fill with a white label, so the main action reads at
-        // a glance. A translucent tint over the neutral glass desaturates to a dull blue (Prowl's own sidebar notes that glass and
-        // vibrant materials desaturate colour, and uses solid fills where colour matters). Hover and pressed add the usual steps.
-        let mut layers = vec![(glass_primary(t), 1.0)];
+        // Neutral, never blue: the Secondary glass with one more step of ink over it, so the default action reads a little stronger
+        // (a native settings window's "Apply"). Blue is the selection and the focus ring.
+        let mut layers = vec![glass_secondary_layer(t), (glass_ink(t), 0.08)];
         if level >= 1 {
             layers.push((glass_ink(t), GLASS_HOVER_STEP));
         }
@@ -1486,6 +1484,22 @@ pub fn look(t: &Tokens, kind: Kind, state: State) -> Look {
         return Look {
             fill: Some(fill),
             text: disabled_text(t, fill),
+            edge: Some(t.border),
+        };
+    }
+    // macOS (flat look): every button is neutral gray. Blue marks selection and the focus ring, never a button, so the default action
+    // is the same raised gray one step stronger, as in a native settings window ("Apply", "About...", "Attributions").
+    if t.macos_flat && kind == Kind::Primary {
+        let base = control_fill(t);
+        let strong = lerp(base, t.text, 0.10);
+        let fill = match state {
+            State::Hover => lerp(base, t.text, 0.16),
+            State::Pressed => lerp(base, t.text, 0.22),
+            _ => strong,
+        };
+        return Look {
+            fill: Some(fill),
+            text: t.text,
             edge: Some(t.border),
         };
     }

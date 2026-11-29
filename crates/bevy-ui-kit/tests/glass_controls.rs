@@ -114,58 +114,17 @@ fn run(
 // ---------------------------------------------------------------- colours
 
 #[test]
-fn the_two_blues_and_their_ratios() {
-    // Dark: the system accent is under 4.5:1 with white, the fill is a deeper step of it and reads in all three states.
-    let d = glass(Theme::LiquidGlassDark);
-    let l = glass(Theme::LiquidGlassLight);
-    assert_eq!(
-        d.accent,
-        [0x0a, 0x84, 0xff],
-        "the tint, selection and ring stay the system accent"
-    );
-    assert_eq!(l.accent, [0x00, 0x7a, 0xff]);
-    assert!(
-        contrast([255; 3], d.accent) < 4.5,
-        "white on the dark system blue is 3.65:1"
-    );
-    assert_eq!(button::glass_primary(&d), [0x0a, 0x63, 0xff]);
-    assert_eq!(button::glass_primary(&l), [0x00, 0x66, 0xd6]);
-    // The fill is a vivid, solid system blue, as AppKit's prominent button is (`.borderedProminent` / `.glassProminent`, which a polished
-    // app like Prowl uses for every primary action). Round 5 B1 had made it a muted blue (saturation 54 to 58 percent) and then the
-    // code drew a translucent tint over neutral glass, a dull blue that did not read as the one main action; this reverses both.
-    // White on the fill, rest / hover / pressed: dark #0a63ff 4.95 / 4.54 / 5.19, light #0066d6 5.42 / 5.97 / 7.00 (hover is towards
-    // white in the dark theme and towards black in the light one). Apple's own #0a84ff is 3.65 under white, so these are a step deeper.
-    for (t, min_sat) in [(&d, 0.85), (&l, 0.85)] {
-        let fill = button::glass_primary(t);
-        let (hue, _, sat) = hsl(fill);
+fn primary_is_a_neutral_gray_button_never_blue() {
+    // Blue is the selection and the focus ring. A button, the default action included, is gray (a native settings window's "Apply"),
+    // one step stronger than Secondary so it still reads as the default.
+    for th in GLASS {
+        let t = glass(th);
+        // The accent is still the system blue: toggles, selection and the ring use it.
         assert!(
-            sat >= min_sat,
-            "{}: saturation {sat:.2} is not vivid",
-            t.theme.id()
+            t.accent[2] > t.accent[0] + 80,
+            "{}: the accent stays blue",
+            th.id()
         );
-        assert!(
-            (205.0..=220.0).contains(&hue),
-            "{}: hue {hue:.0} must stay the Apple blue",
-            t.theme.id()
-        );
-        let hover = button::lerp(fill, [255; 3], button::GLASS_HOVER_STEP);
-        let pressed = button::lerp(fill, [0; 3], button::GLASS_PRESS_STEP);
-        for (n, f) in [("rest", fill), ("hover", hover), ("pressed", pressed)] {
-            assert!(
-                contrast([255; 3], f) >= 4.5,
-                "{} {n}: {:.2}:1",
-                t.theme.id(),
-                contrast([255; 3], f)
-            );
-        }
-        // Still an edge against the pane (3:1 for a UI component) and not darker than the old fill needed to be.
-        assert!(
-            contrast(fill, t.panel_top) >= 3.0,
-            "{} against the pane",
-            t.theme.id()
-        );
-    }
-    for t in [&d, &l] {
         for st in [
             State::Rest,
             State::Hover,
@@ -173,38 +132,37 @@ fn the_two_blues_and_their_ratios() {
             State::Focus,
             State::Busy,
         ] {
-            let lk = button::look(t, Kind::Primary, st);
-            let ratio = contrast(lk.text, lk.fill.unwrap());
+            let lk = button::look(&t, Kind::Primary, st);
+            let fill = lk.fill.expect("a Primary button has a fill");
+            let spread = fill.iter().max().unwrap() - fill.iter().min().unwrap();
             assert!(
-                ratio >= 4.5,
-                "{} Primary {st:?}: {ratio:.2}:1",
-                t.theme.id()
+                spread < 40,
+                "{} Primary {st:?}: {fill:?} is not gray",
+                th.id()
             );
-            // Prominent glass: a white label on the solid vivid fill, one ink for icon and label.
             assert_eq!(
                 lk.text,
-                [255; 3],
-                "{} Primary {st:?}: one ink",
-                t.theme.id()
+                t.text,
+                "{} Primary {st:?}: the theme's own text",
+                th.id()
+            );
+            assert!(
+                contrast(lk.text, fill) >= 4.5,
+                "{} Primary {st:?}: {:.2}:1",
+                th.id(),
+                contrast(lk.text, fill)
             );
             assert_eq!(lk.edge, None, "no stroke");
         }
-    }
-    // The Primary fill is one opaque, vivid layer: the pane does not show through, and it stands well clear of the pane.
-    for t in [&d, &l] {
-        let fill = button::stack(&button::glass_layers(t, Kind::Primary, State::Rest));
-        assert!(
-            fill.1 >= 0.99,
-            "{}: opaque, so the blue is not desaturated by what is behind it",
-            t.theme.id()
+        let rest = button::over(
+            button::stack(&button::glass_layers(&t, Kind::Primary, State::Rest)),
+            t.panel_top,
         );
-        let solid = button::over(fill, t.panel_top);
-        assert_eq!(solid, button::glass_primary(t), "{}", t.theme.id());
-        assert!(
-            contrast(solid, t.panel_top) >= 3.0,
-            "{}: the Primary fill {solid:?} reads as a control against the pane",
-            t.theme.id()
+        let sec = button::over(
+            button::stack(&button::glass_layers(&t, Kind::Secondary, State::Rest)),
+            t.panel_top,
         );
+        assert_ne!(rest, sec, "{}: a step stronger than Secondary", th.id());
     }
 }
 
