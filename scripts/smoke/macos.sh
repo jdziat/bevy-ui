@@ -35,8 +35,7 @@ if command -v cliclick >/dev/null 2>&1 || brew install cliclick >/dev/null 2>&1;
   BEVY_UI_CONFIG_DIR="$C" "$EX/shell" > "$OUT/shell-click.log" 2>&1 & PID=$!
   sleep 20
   # The toolbar's first button sits right of the traffic lights: window x + 78 + 12 + 17, y + 22 (this runner's screen is 1024x768 at scale 1, and the window opens at its seeded 100,100; the button measured at about 215,85).
-  for pos in "215,85" "210,83" "220,88"; do
-    cliclick c:"$pos" 2>>"$OUT/cliclick.err"; sleep 3
+  for pos in "220,84" "218,80" "225,88"; do
     swift "$ROOT/scripts/smoke/click.swift" ${pos%,*} ${pos#*,} >> "$OUT/click-swift.txt" 2>&1; sleep 4
     grep -q '"collapsed": true' "$C/shell/layout.json" 2>/dev/null && break
   done
