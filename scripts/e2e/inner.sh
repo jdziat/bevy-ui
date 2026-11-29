@@ -32,6 +32,8 @@ launch() { # name cfgdir desktop
 }
 stop() { kill $PID 2>/dev/null; wait $PID 2>/dev/null; }
 shot() { import -window root "$1"; }
+# Wait up to 15 s for a file to match a pattern (a saved state lands after the save delay).
+wait_grep() { i=0; while [ $i -lt 30 ]; do grep -q "$1" "$2" 2>/dev/null && return 0; sleep 0.5; i=$((i+1)); done; return 1; }
 
 # 1. Every skin starts, draws, and puts its window controls where the skin says.
 for skin in gnome windows kde macos; do
@@ -193,6 +195,21 @@ kill -0 $PID 2>/dev/null; check "unified toolbar: a double click and a drag on i
 python3 -I "$ROOT/scripts/e2e/click.py" 19,22 >/dev/null; sleep 3
 if kill -0 $PID 2>/dev/null; then fail "unified toolbar: the close light closes the window"; else ok "unified toolbar: the close light closes the window"; fi
 stop
+
+# 7b3. With a window manager (a small one that answers the same requests a real one does): a drag from the toolbar's bare part moves
+# the window, and a double click there maximises it, then restores it.
+rm -rf "$OUT/cfg-d"; mkdir -p "$OUT/cfg-d"
+BEVY_UI_CONFIG_DIR="$OUT/cfg-d" BEVY_UI_DESKTOP=macos "$EX/shell" > "$OUT/shell-d.log" 2>&1 & PID=$!
+sleep 11; python3 -I "$ROOT/scripts/e2e/mini_wm.py" > "$OUT/mini_wm.log" 2>&1 & WM=$!; sleep 2
+D="$OUT/cfg-d/shell/window.json"
+python3 -I "$ROOT/scripts/e2e/drag.py" 450,22 550,82 >/dev/null; wait_grep '"x": [1-9]' "$D"
+x=$(grep -o '"x": -\?[0-9]*' "$D" 2>/dev/null | grep -o '[-0-9]*$'); y=$(grep -o '"y": -\?[0-9]*' "$D" 2>/dev/null | grep -o '[-0-9]*$')
+[ -n "$x" ] && [ "$x" -ge 60 ] && [ "$x" -le 140 ] && [ -n "$y" ] && [ "$y" -ge 40 ] && [ "$y" -le 80 ]; check "unified toolbar: dragging its bare part moves the window by the drag (saved x=$x y=$y, wanted about 100,60)" $?
+python3 -I "$ROOT/scripts/e2e/dclick.py" 542,77 >/dev/null; sleep 5
+wait_grep '"maximised": true' "$D"; check "unified toolbar: a double click maximises the window" $?
+python3 -I "$ROOT/scripts/e2e/dclick.py" 400,22 >/dev/null; sleep 4
+wait_grep '"maximised": false' "$D"; check "unified toolbar: a second double click restores it" $?
+kill $WM 2>/dev/null; stop
 
 # 7c. The command palette: opens with an initial query, shows a highlighted (accent) row, and its rows are filtered.
 rm -rf "$OUT/cfg-p"; mkdir -p "$OUT/cfg-p"

@@ -73,7 +73,7 @@ cargo run -p bevy-ui-app --example theme -- check mine.json         # check one
 
 ## Verified, and not
 
-`scripts/e2e.sh` runs the examples in a virtual X display with injected mouse input and asserts on what they draw and write. 53
+`scripts/e2e.sh` runs the examples in a virtual X display with injected mouse input and asserts on what they draw and write. 56
 checks, all passing on Linux, including on a real GitHub Linux runner:
 
 - every skin (GNOME, KDE, Windows, macOS) starts without a panic and draws its window controls;
@@ -89,8 +89,9 @@ checks, all passing on Linux, including on a real GitHub Linux runner:
   role and name.
 
 The checks were tried against deliberate breakage (title bar not drawn, floating panels off, card, worktree and tab clicks removed)
-and fail when they should. There are also 900 unit and integration tests. The window manager's move and maximise are emulated by
-sending the events a real one sends, since the virtual display has no window manager.
+and fail when they should. There are also 900 unit and integration tests. The virtual display has no window manager, so two stand-ins answer what a real one would: `wm_move.py` and `wm_maximise.py` send the events a
+WM sends, and `mini_wm.py` is a small WM that handles `_NET_WM_MOVERESIZE` and `_NET_WM_STATE`, which is what lets the toolbar's drag and
+double-click maximise be tested with real mouse input. It is not a desktop's WM.
 
 **Not run on real macOS or Windows hardware.** Both targets type-check from Linux: the app crate and every example for
 `x86_64-pc-windows-gnu`, and for `x86_64-apple-darwin` once `blake3`'s `pure` feature is set (Bevy's `blake3` otherwise needs an Apple C
