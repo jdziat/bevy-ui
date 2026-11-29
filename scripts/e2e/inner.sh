@@ -87,6 +87,23 @@ grep -q '"maximised": true' "$W"; check "a window maximised by the OS is saved a
 python3 -I "$ROOT/scripts/e2e/wm_maximise.py" Gallery off >/dev/null; sleep 4; stop
 grep -q '"maximised": false' "$W"; check "restoring it is saved too" $?
 
+# 4c. Zoom: Ctrl+= grows everything and is saved; Ctrl+0 resets it. The Primary button of the gallery's first row is measured on screen.
+rm -rf "$OUT/cfg-z"; mkdir -p "$OUT/cfg-z/bevy-ui-gallery"
+BEVY_UI_CONFIG_DIR="$OUT/cfg-z" BEVY_UI_DESKTOP=gnome "$EX/gallery" > "$OUT/gallery.log" 2>&1 & PID=$!
+sleep 11; shot "$OUT/zoom-0.png"
+python3 -I "$ROOT/scripts/e2e/keys.py" ctrl+equal ctrl+equal ctrl+equal >/dev/null; sleep 1.5; shot "$OUT/zoom-1.png"
+Z="$OUT/cfg-z/bevy-ui-gallery/appearance.json"
+grep -q '"zoom": 1.5' "$Z"; check "three Ctrl+= presses save a zoom of 1.5 ($(grep -o '"zoom": [0-9.]*' "$Z" 2>/dev/null))" $?
+# the page heading "Controls" is at the top left; its text width grows with the zoom: count the lit columns of the strip it sits in
+w0=$(convert "$OUT/zoom-0.png" -crop 400x36+0+95 +repage -threshold 55% -trim -format "%w" info: 2>/dev/null)
+w1=$(convert "$OUT/zoom-1.png" -crop 400x60+0+95 +repage -threshold 55% -trim -format "%w" info: 2>/dev/null)
+[ "${w1:-0}" -gt "${w0:-999}" ]; check "the content is drawn bigger at zoom 1.5 (heading $w0 px -> $w1 px wide)" $?
+python3 -I "$ROOT/scripts/e2e/keys.py" ctrl+0 >/dev/null; sleep 1.5; shot "$OUT/zoom-2.png"
+grep -q '"zoom": 1.0' "$Z"; check "Ctrl+0 resets the saved zoom ($(grep -o '"zoom": [0-9.]*' "$Z" 2>/dev/null))" $?
+w2=$(convert "$OUT/zoom-2.png" -crop 400x36+0+95 +repage -threshold 55% -trim -format "%w" info: 2>/dev/null)
+[ "$w2" = "$w0" ]; check "after the reset the content is back to its first size (heading $w0 px, now $w2 px)" $?
+stop
+
 # 5. A window saved on a monitor that is gone opens on screen.
 rm -rf "$OUT/cfg-m"; mkdir -p "$OUT/cfg-m/bevy-ui-gallery"
 echo '{"version":1,"width":800.0,"height":500.0,"x":9000,"y":6000,"maximised":false}' > "$OUT/cfg-m/bevy-ui-gallery/window.json"
@@ -99,7 +116,11 @@ x=${geo#*x*+}; x=${x%%+*}
 rm -rf "$OUT/cfg-n"; mkdir -p "$OUT/cfg-n"
 BEVY_UI_CONFIG_DIR="$OUT/cfg-n" BEVY_UI_DESKTOP=gnome "$EX/notes" > "$OUT/notes.log" 2>&1 & PID=$!
 sleep 11; shot "$OUT/notes-0.png"
-python3 -I "$ROOT/scripts/e2e/click.py" 90,75 >/dev/null; shot "$OUT/notes-1.png"
+python3 -I "$ROOT/scripts/e2e/click.py" 90,75 >/dev/null; sleep 1; shot "$OUT/notes-1.png"
+# A click that lands before a freshly started window is ready is lost (seen on a loaded machine): once more if nothing changed.
+if [ "$(region_rgb "$OUT/notes-0.png" 300x28+0+163)" = "$(region_rgb "$OUT/notes-1.png" 300x28+0+163)" ]; then
+  python3 -I "$ROOT/scripts/e2e/click.py" 90,75 >/dev/null; sleep 1; shot "$OUT/notes-1.png"
+fi
 # the third row of the list (y about 177) is only highlighted once the note exists
 before=$(region_rgb "$OUT/notes-0.png" 300x28+0+163); after=$(region_rgb "$OUT/notes-1.png" 300x28+0+163)
 [ "$before" != "$after" ]; check "New note adds a third row to the list" $?
@@ -138,11 +159,12 @@ python3 -I "$ROOT/scripts/e2e/click.py" 900,149 >/dev/null; sleep 1; shot "$OUT/
 after=$(region_rgb "$OUT/shell-1.png" 6x20+280+149)
 [ "$before" != "$after" ]; check "macOS shell: clicking a card header moves the selection (first card unmarks)" $?
 # Sidebar: clicking another worktree row moves the selection (the row it leaves loses its tint, the one it enters gains it).
-leave=$(region_rgb "$OUT/shell-1.png" 8x10+30+322)     # the selected worktree row's left padding
-python3 -I "$ROOT/scripts/e2e/click.py" 140,258 >/dev/null; sleep 1; shot "$OUT/shell-2.png"
-leave_after=$(region_rgb "$OUT/shell-2.png" 8x10+30+322)
-enter_after=$(region_rgb "$OUT/shell-2.png" 8x10+30+262)
-plain=$(region_rgb "$OUT/shell-2.png" 8x10+30+640)    # bare panel, below every row
+# Rows (screen y): main 213, fix/cache-expiry 253 (selected at start), feature/retry-downloader 292.
+leave=$(region_rgb "$OUT/shell-1.png" 4x10+26+248)
+python3 -I "$ROOT/scripts/e2e/click.py" 140,292 >/dev/null; sleep 1; shot "$OUT/shell-2.png"
+leave_after=$(region_rgb "$OUT/shell-2.png" 4x10+26+248)
+enter_after=$(region_rgb "$OUT/shell-2.png" 4x10+26+288)
+plain=$(region_rgb "$OUT/shell-2.png" 4x10+26+640)    # bare panel, below every row
 [ "$leave" != "$plain" ] && [ "$leave_after" = "$plain" ] && [ "$enter_after" != "$plain" ]; check "macOS shell: clicking a worktree row moves the selection (left row $leave -> $leave_after, plain $plain, entered $enter_after)" $?
 # The view switcher: the selected segment is the accent; clicking another moves it.
 seg_before=$(region_rgb "$OUT/shell-2.png" 6x6+57+106)
@@ -167,6 +189,37 @@ row=$(region_rgb "$OUT/palette-0.png" 30x10+330+240)   # the next row, not highl
 [ "$row" != "$hi" ]; check "palette: only one row is highlighted" $?
 n=$(region_rgb "$OUT/palette-0.png" 30x10+330+390)     # below the four matches: the palette ends, so this is the page, not a row
 [ "$n" != "$row" ]; check "palette: the list is filtered to the matches" $?
+
+# 7d. A resizable sidebar: a real drag of its edge changes the width, the width is saved, and a relaunch opens at it.
+rm -rf "$OUT/cfg-r"; mkdir -p "$OUT/cfg-r/shell"
+BEVY_UI_CONFIG_DIR="$OUT/cfg-r" BEVY_UI_DESKTOP=macos "$EX/shell" > "$OUT/shell-r.log" 2>&1 & PID=$!
+sleep 11; shot "$OUT/resize-0.png"
+python3 -I "$ROOT/scripts/e2e/drag.py" 275,400 350,400 >/dev/null; sleep 1.5; shot "$OUT/resize-1.png"
+L="$OUT/cfg-r/shell/layout.json"
+w=$(grep -o '"width": [0-9.]*' "$L" 2>/dev/null | grep -o '[0-9.]*$' | head -1)
+[ -n "$w" ] && [ "${w%.*}" -ge 330 ] && [ "${w%.*}" -le 360 ]; check "dragging the sidebar edge to x=350 saves a width near 350 (saved: ${w:-none})" $?
+a=$(region_rgb "$OUT/resize-0.png" 6x40+320+400); b=$(region_rgb "$OUT/resize-1.png" 6x40+320+400)
+[ "$a" != "$b" ]; check "the sidebar visibly widened (a pixel strip at x=320 changed: $a -> $b)" $?
+python3 -I "$ROOT/scripts/e2e/drag.py" 350,400 60,400 >/dev/null; sleep 1.5
+grep -q '"collapsed": true' "$L"; check "dragging the edge far left collapses the sidebar (saved: $(grep -o '"collapsed": [a-z]*' "$L" 2>/dev/null))" $?
+stop
+BEVY_UI_CONFIG_DIR="$OUT/cfg-r" BEVY_UI_DESKTOP=macos "$EX/shell" > "$OUT/shell-r.log" 2>&1 & PID=$!
+sleep 11; shot "$OUT/resize-2.png"; stop
+side=$(region_rgb "$OUT/resize-2.png" 40x40+120+500)    # where the sidebar was: now the canvas ground or a card, not the sidebar panel
+[ "$side" != "$(region_rgb "$OUT/resize-0.png" 40x40+120+500)" ]; check "a relaunch opens with the sidebar still collapsed" $?
+
+# 7e. A very large list: 100,000 worktrees. The window opens and answers input within the same time as a small one, and scrolling moves it.
+rm -rf "$OUT/cfg-big"; mkdir -p "$OUT/cfg-big"
+SHELL_ROWS=100000 BEVY_UI_CONFIG_DIR="$OUT/cfg-big" BEVY_UI_DESKTOP=macos "$EX/shell" > "$OUT/shell-big.log" 2>&1 & PID=$!
+sleep 12; shot "$OUT/big-0.png"
+python3 -I "$ROOT/scripts/e2e/wheel.py" 60 120 >/dev/null; sleep 1.2; shot "$OUT/big-1.png"
+a=$(region_rgb "$OUT/big-0.png" 200x300+40+200); b=$(region_rgb "$OUT/big-1.png" 200x300+40+200)
+[ "$a" != "$b" ]; check "100,000 rows: the list scrolls ($a -> $b)" $?
+python3 -I "$ROOT/scripts/e2e/click.py" 100,330 >/dev/null; sleep 1; shot "$OUT/big-2.png"
+c=$(region_rgb "$OUT/big-2.png" 8x30+30+318)
+[ "$c" != "$(region_rgb "$OUT/big-1.png" 8x30+30+318)" ]; check "100,000 rows: a click still selects a row" $?
+panics=$(panics_in "$OUT/shell-big.log"); stop
+check "100,000 rows: no panic" "$panics"
 
 # 8. The screen reader bridge: a real AT-SPI client (what Orca uses) reads the app's tree and finds named, role-correct controls.
 tree=$(dbus-run-session -- "$ROOT/scripts/e2e/atspi.sh" 2>"$OUT/atspi-diag.txt")

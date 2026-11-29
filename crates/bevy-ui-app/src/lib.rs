@@ -37,6 +37,8 @@ pub mod chrome;
 pub mod dialogs;
 pub mod fonts;
 pub mod knobs;
+pub mod layout;
+pub use layout::UiLayout;
 pub mod os;
 pub mod themes;
 pub mod window_state;
@@ -348,6 +350,7 @@ impl Plugin for BevyUiPlugin {
             None
         };
         let saved = window_dir.as_deref().map(window_state::load);
+        let layout = window_dir.as_deref().map(layout::load).unwrap_or_default();
         let mut start_maximised = false;
         if let Some(state) = saved {
             let state = state.fit(&[], 1.0);
@@ -380,7 +383,7 @@ impl Plugin for BevyUiPlugin {
             .insert_resource(WindowStore {
                 saver: window_state::Saver::new(saved.unwrap_or_default()),
                 normal: saved.map_or(window_state::DEFAULT_SIZE, |s| (s.width, s.height)),
-                dir: window_dir,
+                dir: window_dir.clone(),
                 checked_monitors: false,
             })
             .insert_resource(Inbox {
@@ -389,6 +392,13 @@ impl Plugin for BevyUiPlugin {
                 font_tx,
             })
             .insert_resource(Applied::default())
+            .insert_resource(layout::LayoutStore {
+                dir: window_dir.clone(),
+                last: layout.clone(),
+                observed: layout.clone(),
+                changed_at: 0.0,
+            })
+            .insert_resource(layout)
             .insert_resource(zoom::ZoomInput(self.zoom_keys))
             .add_message::<ZoomChanged>()
             .insert_resource(Dirty(true))
@@ -409,6 +419,7 @@ impl Plugin for BevyUiPlugin {
                     poll_inputs,
                     resolve_look,
                     zoom::apply_to_context,
+                    layout::persist,
                     save_settings,
                     apply_chrome_actions,
                     track_maximised,
@@ -693,11 +704,12 @@ fn track_maximised(
 
 /// Keep the window state on disk, and bring a window back on screen when its monitor is gone.
 fn remember_window(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut store: ResMut<WindowStore>,
     chrome: Res<WindowChrome>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     monitors: Query<&bevy::window::Monitor>,
+    mut redraw: MessageWriter<bevy::window::RequestRedraw>,
 ) {
     let Ok(mut w) = windows.single_mut() else {
         return;

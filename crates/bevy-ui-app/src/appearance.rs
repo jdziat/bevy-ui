@@ -190,6 +190,7 @@ pub fn to_json(s: &LookSettings) -> Value {
         "theme": theme,
         "skin": s.skin.id(),
         "text_scale": s.text_scale,
+        "zoom": s.zoom,
         "reduced_motion": s.reduced_motion,
         "follow_os_accent": s.follow_os_accent,
         "accent": s.accent.map(|a| format!("#{:02x}{:02x}{:02x}", a[0], a[1], a[2])),
@@ -207,6 +208,9 @@ pub fn from_json(v: &Value, base: &LookSettings) -> LookSettings {
     }
     if let Some(x) = v.get("text_scale").and_then(Value::as_f64) {
         s.text_scale = bevy_ui_core::tokens::clamp_ui_text_scale(x as f32);
+    }
+    if let Some(z) = v.get("zoom").and_then(Value::as_f64) {
+        s.zoom = bevy_ui_core::look::clamp_zoom(z as f32);
     }
     match v.get("reduced_motion") {
         Some(Value::Bool(b)) => s.reduced_motion = Some(*b),
@@ -262,6 +266,7 @@ mod tests {
             theme: ThemeChoice::User("ocean".into()),
             skin: SkinChoice::Fixed(Skin::Kde),
             text_scale: 1.15,
+            zoom: 1.25,
             reduced_motion: Some(true),
             accent: Some([1, 2, 3]),
             follow_os_accent: false,
@@ -274,13 +279,22 @@ mod tests {
 
     #[test]
     fn a_broken_value_keeps_the_base() {
-        let v = json!({"theme": 7, "skin": "beos", "text_scale": "big", "reduced_motion": "yes", "accent": "#12"});
+        let v = json!({"theme": 7, "skin": "beos", "text_scale": "big", "zoom": "huge", "reduced_motion": "yes", "accent": "#12"});
         let s = from_json(&v, &LookSettings::default());
         assert_eq!(s.theme, ThemeChoice::System);
         assert_eq!(s.skin, SkinChoice::Auto, "an unknown skin is Auto");
         assert_eq!(s.text_scale, 1.0);
+        assert_eq!(s.zoom, 1.0);
         assert_eq!(s.reduced_motion, None);
         assert_eq!(s.accent, None);
+    }
+
+    #[test]
+    fn a_saved_zoom_is_held_to_the_range_when_read() {
+        let s = from_json(&json!({"zoom": 99.0}), &LookSettings::default());
+        assert_eq!(s.zoom, bevy_ui_core::look::ZOOM_MAX);
+        let s = from_json(&json!({"zoom": 1.1}), &LookSettings::default());
+        assert_eq!(s.zoom, 1.1);
     }
 
     #[test]

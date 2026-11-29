@@ -167,6 +167,11 @@ impl Saver {
         }
     }
 
+    /// Something is waiting for its settle time: the caller should ask for another frame.
+    pub fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Tell it the current state and the time since the last call. `Some(state)` when it is time to write it.
     pub fn tick(&mut self, now: State, dt: Duration) -> Option<State> {
         if self.last_written == Some(now) {

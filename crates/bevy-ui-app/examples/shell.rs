@@ -12,7 +12,8 @@ use bevy_ui_app::kit::sidebar::{self, Agent, Worktree};
 use bevy_ui_app::kit::surface;
 use bevy_ui_app::kit::tabs::{TabItem, TabStrip};
 use bevy_ui_app::kit::toolbar::{self, Item, Toolbar};
-use bevy_ui_app::{BevyUiPlugin, BevyUiSet, UiContext, UiPass, egui};
+use bevy_ui_app::kit::virtual_rows;
+use bevy_ui_app::{BevyUiPlugin, BevyUiSet, UiContext, UiLayout, UiPass, egui};
 
 #[derive(Resource)]
 struct State {
@@ -21,6 +22,9 @@ struct State {
     card: usize,
     tab: u64,
     repos_open: bool,
+    /// The sidebar's repositories and worktrees, flattened, and the height of each row (`SHELL_ROWS=50000` makes it big).
+    rows: Vec<Row>,
+    heights: Vec<f32>,
     palette: bool,
     query: String,
     highlight: usize,
@@ -36,6 +40,8 @@ fn main() {
             card: 0,
             tab: 1,
             repos_open: true,
+            rows: demo_rows(),
+            heights: Vec::new(),
             palette: std::env::var("SHELL_PALETTE").is_ok_and(|v| !v.is_empty()),
             query: std::env::var("SHELL_PALETTE").unwrap_or_default(),
             highlight: 0,
@@ -44,11 +50,71 @@ fn main() {
         .run();
 }
 
+/// One row of the sidebar list.
+enum Row {
+    Repo(String, [u8; 3]),
+    Worktree {
+        name: String,
+        detail: String,
+        count: Option<u32>,
+        diff: Option<(u32, u32)>,
+        attention: bool,
+    },
+}
+
+/// The demo data: the three repositories of the screenshots, or `SHELL_ROWS` worktrees spread over repositories of eight.
+fn demo_rows() -> Vec<Row> {
+    let n: usize = std::env::var("SHELL_ROWS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    if n == 0 {
+        let wt = |name: &str, detail: &str, count, diff, attention| Row::Worktree {
+            name: name.into(),
+            detail: detail.into(),
+            count,
+            diff,
+            attention,
+        };
+        return vec![
+            Row::Repo("Kingfisher".into(), BLUE),
+            wt("main", "Default", None, None, false),
+            wt("fix/cache-expiry", "cache-expiry", None, None, false),
+            wt(
+                "feature/retry-downloader",
+                "retry-downloader",
+                Some(1),
+                Some((26, 0)),
+                true,
+            ),
+            Row::Repo("Prowl".into(), TEAL),
+            Row::Repo("MeetCat".into(), AMBER),
+        ];
+    }
+    let mut rows = Vec::with_capacity(n + n / 8 + 1);
+    for i in 0..n {
+        if i % 8 == 0 {
+            rows.push(Row::Repo(
+                format!("repository-{:05}", i / 8),
+                [BLUE, TEAL, AMBER][(i / 8) % 3],
+            ));
+        }
+        rows.push(Row::Worktree {
+            name: format!("feature/worktree-{i:06}-with-a-long-branch-name"),
+            detail: format!("worktree-{i:06}"),
+            count: (i % 5 == 0).then_some((i % 7) as u32 + 1),
+            diff: (i % 9 == 0).then_some(((i % 40) as u32, (i % 11) as u32)),
+            attention: i % 13 == 0,
+        });
+    }
+    rows
+}
+
 const BLUE: [u8; 3] = [0x3b, 0x82, 0xf6];
 const TEAL: [u8; 3] = [0x14, 0xb8, 0xa6];
 const AMBER: [u8; 3] = [0xf5, 0x9e, 0x0b];
 
-fn ui(mut ui: UiContext, mut st: ResMut<State>) {
+fn ui(mut ui: UiContext, mut st: ResMut<State>, mut layout: ResMut<UiLayout>) {
     let Some(cx) = ui.get() else { return };
     let (t, m) = (cx.tokens, cx.motion);
     let ctx = cx.ctx;
@@ -71,7 +137,7 @@ fn ui(mut ui: UiContext, mut st: ResMut<State>) {
         .frame(egui::Frame::NONE.fill(surface::ground_color(t)))
         .exact_height(toolbar::HEIGHT)
         .show(ctx, |ui| {
-            Toolbar::new("shell")
+            let out = Toolbar::new("shell")
                 .lights_room(mac)
                 .leading(vec![Item::icon(Icon::Sidebar, "Toggle sidebar")])
                 .title("Claude Code", Some(Icon::Play))
@@ -84,110 +150,165 @@ fn ui(mut ui: UiContext, mut st: ResMut<State>) {
                     Item::action(Icon::Bell, "Test"),
                 ])
                 .show(ui, t, m);
+            if out.pressed.as_deref() == Some("Toggle sidebar") {
+                layout.sidebar("main", 268.0).toggle();
+            }
         });
 
-    egui::SidePanel::left("shell-sidebar")
-        .resizable(false)
-        .exact_width(268.0)
-        .frame(
-            egui::Frame::NONE
-                .fill(surface::ground_color(t))
-                .inner_margin(egui::Margin {
-                    left: 8,
-                    right: 0,
-                    top: 0,
-                    bottom: 8,
-                }),
-        )
-        .show(ctx, |ui| {
-            surface::region(ui, t, 10.0, |ui| {
+    // The sidebar: its width and collapse state live in the plugin's layout (saved between runs); the edge is a draggable handle.
+    let window_w = ctx.content_rect().width();
+    let side = layout.sidebar("main", 268.0);
+    let shown = side.shown_width(window_w);
+    if shown > 0.0 {
+        if st.heights.len() != st.rows.len() {
+            st.heights = st
+                .rows
+                .iter()
+                .map(|r| match r {
+                    Row::Repo(..) => sidebar::REPO_ROW_H,
+                    Row::Worktree { .. } => sidebar::WORKTREE_ROW_H,
+                })
+                .collect();
+        }
+        let panel = egui::SidePanel::left("shell-sidebar")
+            .resizable(false)
+            .exact_width(shown)
+            .frame(
                 egui::Frame::NONE
-                    .inner_margin(egui::Margin::same(8))
-                    .show(ui, |ui| {
-                        sidebar::icon_switcher(
-                            ui,
-                            t,
-                            "shell-switcher",
-                            &[
-                                (Icon::List, "List"),
-                                (Icon::Columns, "Canvas"),
-                                (Icon::Rows, "Shelf"),
-                            ],
-                            &mut st.view,
-                        );
-                        ui.add_space(8.0);
-                        if sidebar::section_header(ui, t, "Repositories", Some(st.repos_open)) {
-                            st.repos_open = !st.repos_open;
-                        }
-                        if st.repos_open {
-                            sidebar::repo_row(ui, t, "Kingfisher", Some(BLUE));
-                            let rows = [
-                                Worktree {
-                                    name: "main",
-                                    detail: "Default",
-                                    icon: Icon::Star,
-                                    count: None,
-                                    diff: None,
-                                    icon_tint: None,
-                                },
-                                Worktree {
-                                    name: "fix/cache-expiry",
-                                    detail: "cache-expiry",
-                                    icon: Icon::Branch,
-                                    count: None,
-                                    diff: None,
-                                    icon_tint: None,
-                                },
-                                Worktree {
-                                    name: "feature/retry-downloader",
-                                    detail: "retry-downloader",
-                                    icon: Icon::Branch,
-                                    count: Some(1),
-                                    diff: Some((26, 0)),
-                                    icon_tint: Some(t.blocked),
-                                },
-                            ];
-                            for (i, w) in rows.iter().enumerate() {
-                                if sidebar::worktree_row(ui, t, w, st.worktree == i, true).clicked()
-                                {
-                                    st.worktree = i;
-                                }
+                    .fill(surface::ground_color(t))
+                    .inner_margin(egui::Margin {
+                        left: 8,
+                        right: 0,
+                        top: 0,
+                        bottom: 8,
+                    }),
+            )
+            .show(ctx, |ui| {
+                surface::region(ui, t, 10.0, |ui| {
+                    egui::Frame::NONE
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
+                            sidebar::icon_switcher(
+                                ui,
+                                t,
+                                "shell-switcher",
+                                &[
+                                    (Icon::List, "List"),
+                                    (Icon::Columns, "Canvas"),
+                                    (Icon::Rows, "Shelf"),
+                                ],
+                                &mut st.view,
+                            );
+                            ui.add_space(8.0);
+                            if sidebar::section_header(ui, t, "Repositories", Some(st.repos_open)) {
+                                st.repos_open = !st.repos_open;
                             }
-                            ui.add_space(4.0);
-                            sidebar::repo_row(ui, t, "Prowl", Some(TEAL));
-                            sidebar::repo_row(ui, t, "MeetCat", Some(AMBER));
-                        }
-                        ui.add_space(8.0);
-                        sidebar::active_agents(
-                            ui,
-                            t,
-                            &[
-                                Agent {
-                                    harness: "Claude Code",
-                                    project: "Kingfisher",
-                                    project_tint: BLUE,
-                                    branch: "feature/retry-downloader",
-                                    state: Activity::Blocked,
-                                },
-                                Agent {
-                                    harness: "Codex",
-                                    project: "MeetCat",
-                                    project_tint: AMBER,
-                                    branch: "feature/auth",
-                                    state: Activity::Done,
-                                },
-                                Agent {
-                                    harness: "Claude Code",
-                                    project: "Prowl",
-                                    project_tint: TEAL,
-                                    branch: "feature/agent-island-roster",
-                                    state: Activity::Idle,
-                                },
-                            ],
-                        );
-                    });
+                            // The agents sit at the bottom at their own height; the list takes the room between and is virtualized, so
+                            // fifty thousand worktrees cost what fifty do.
+                            let agents_h = 3.0 * 52.0 + 40.0;
+                            let list_h = (ui.available_height() - agents_h - 8.0).max(60.0);
+                            if st.repos_open {
+                                ui.allocate_ui(egui::vec2(ui.available_width(), list_h), |ui| {
+                                    let State {
+                                        rows,
+                                        heights,
+                                        worktree,
+                                        ..
+                                    } = &mut *st;
+                                    let sel = *worktree;
+                                    let mut clicked = None;
+                                    virtual_rows::show(
+                                        ui,
+                                        "shell-repos",
+                                        heights,
+                                        4,
+                                        |ui, i, rect| {
+                                            let mut row_ui =
+                                                ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                                            match &rows[i] {
+                                                Row::Repo(name, tint) => {
+                                                    sidebar::repo_row(
+                                                        &mut row_ui,
+                                                        t,
+                                                        name,
+                                                        Some(*tint),
+                                                    );
+                                                }
+                                                Row::Worktree {
+                                                    name,
+                                                    detail,
+                                                    count,
+                                                    diff,
+                                                    attention,
+                                                } => {
+                                                    let w = Worktree {
+                                                        name,
+                                                        detail,
+                                                        icon: if *attention {
+                                                            Icon::Branch
+                                                        } else {
+                                                            Icon::Star
+                                                        },
+                                                        count: *count,
+                                                        diff: *diff,
+                                                        icon_tint: attention.then_some(t.blocked),
+                                                    };
+                                                    if sidebar::worktree_row(
+                                                        &mut row_ui,
+                                                        t,
+                                                        &w,
+                                                        sel == i,
+                                                        true,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        clicked = Some(i);
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    );
+                                    if let Some(i) = clicked {
+                                        *worktree = i;
+                                    }
+                                });
+                            } else {
+                                ui.allocate_space(egui::vec2(ui.available_width(), list_h));
+                            }
+                            ui.add_space(8.0);
+                            sidebar::active_agents(
+                                ui,
+                                t,
+                                &[
+                                    Agent {
+                                        harness: "Claude Code",
+                                        project: "Kingfisher",
+                                        project_tint: BLUE,
+                                        branch: "feature/retry-downloader",
+                                        state: Activity::Blocked,
+                                    },
+                                    Agent {
+                                        harness: "Codex",
+                                        project: "MeetCat",
+                                        project_tint: AMBER,
+                                        branch: "feature/auth",
+                                        state: Activity::Done,
+                                    },
+                                    Agent {
+                                        harness: "Claude Code",
+                                        project: "Prowl",
+                                        project_tint: TEAL,
+                                        branch: "feature/agent-island-roster",
+                                        state: Activity::Idle,
+                                    },
+                                ],
+                            );
+                        });
+                });
             });
-        });
+        let side = layout.sidebar("main", 268.0);
+        sidebar::resize_handle(ctx, t, "main", panel.response.rect, side, window_w, 268.0);
+    }
 
     egui::CentralPanel::default().frame(surface::ground(t)).show(ctx, |ui| {
         // The session tab strip across the top of the canvas.
