@@ -24,6 +24,7 @@ pub mod list;
 pub mod markdown;
 pub mod menu;
 pub mod motion;
+pub mod palette;
 pub mod pane;
 pub mod popover;
 pub mod scroll;

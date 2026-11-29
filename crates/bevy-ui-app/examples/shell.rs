@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use bevy_ui_app::core::status::Activity;
 use bevy_ui_app::kit::card::Card;
 use bevy_ui_app::kit::icons::Icon;
+use bevy_ui_app::kit::palette::{self, Entry, Palette};
 use bevy_ui_app::kit::pane::rgb;
 use bevy_ui_app::kit::sidebar::{self, Agent, Worktree};
 use bevy_ui_app::kit::surface;
@@ -18,6 +19,9 @@ struct State {
     worktree: usize,
     card: usize,
     repos_open: bool,
+    palette: bool,
+    query: String,
+    highlight: usize,
 }
 
 fn main() {
@@ -29,6 +33,9 @@ fn main() {
             worktree: 2,
             card: 0,
             repos_open: true,
+            palette: std::env::var_os("SHELL_PALETTE").is_some(),
+            query: std::env::var("SHELL_PALETTE").unwrap_or_default(),
+            highlight: 0,
         })
         .add_systems(UiPass, ui.after(BevyUiSet))
         .run();
@@ -44,6 +51,18 @@ fn ui(mut ui: UiContext, mut st: ResMut<State>) {
     let ctx = cx.ctx;
     let mac = cfg!(target_os = "macos")
         || std::env::var_os("BEVY_UI_DESKTOP").is_some_and(|v| v == "macos");
+
+    // Cmd+K on macOS, Ctrl+K elsewhere (egui's COMMAND), opens the palette; it is also opened by the toolbar's status pill.
+    if ctx.input_mut(|i| {
+        i.consume_shortcut(&egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND,
+            egui::Key::K,
+        ))
+    }) {
+        st.palette = !st.palette;
+        st.query.clear();
+        st.highlight = 0;
+    }
 
     egui::TopBottomPanel::top("shell-toolbar")
         .frame(egui::Frame::NONE.fill(surface::ground_color(t)))
@@ -97,7 +116,7 @@ fn ui(mut ui: UiContext, mut st: ResMut<State>) {
                             st.repos_open = !st.repos_open;
                         }
                         if st.repos_open {
-                            sidebar::repo_row(ui, t, "Kingfisher", BLUE, Some(BLUE));
+                            sidebar::repo_row(ui, t, "Kingfisher", Some(BLUE));
                             let rows = [
                                 Worktree {
                                     name: "main",
@@ -131,8 +150,8 @@ fn ui(mut ui: UiContext, mut st: ResMut<State>) {
                                 }
                             }
                             ui.add_space(4.0);
-                            sidebar::repo_row(ui, t, "Prowl", TEAL, Some(TEAL));
-                            sidebar::repo_row(ui, t, "MeetCat", AMBER, Some(AMBER));
+                            sidebar::repo_row(ui, t, "Prowl", Some(TEAL));
+                            sidebar::repo_row(ui, t, "MeetCat", Some(AMBER));
                         }
                         ui.add_space(8.0);
                         sidebar::active_agents(
@@ -202,4 +221,55 @@ fn ui(mut ui: UiContext, mut st: ResMut<State>) {
             }
         });
     });
+
+    if st.palette {
+        let entries = palette_entries();
+        let State {
+            query, highlight, ..
+        } = &mut *st;
+        match Palette::new("shell", &entries).show(ctx, t, query, highlight) {
+            palette::Outcome::Open => {}
+            palette::Outcome::Chosen(_) | palette::Outcome::Closed => st.palette = false,
+        }
+    }
+}
+
+const _: fn() = || {
+    let _ = palette::WIDTH;
+};
+
+fn palette_entries() -> Vec<Entry> {
+    vec![
+        Entry::new(
+            Icon::Terminal,
+            "Launch Agent: Pi",
+            "New Pi in feature/agent-island-roster",
+            "\u{2318} 1",
+        ),
+        Entry::new(
+            Icon::Terminal,
+            "Launch Agent: Amp",
+            "New Amp in feature/agent-island-roster",
+            "\u{2318} 2",
+        ),
+        Entry::new(
+            Icon::Terminal,
+            "Launch Agent: Cline",
+            "New Cline in feature/agent-island-roster",
+            "\u{2318} 3",
+        ),
+        Entry::new(
+            Icon::Terminal,
+            "Launch Agent: Codex",
+            "New Codex in feature/agent-island-roster",
+            "\u{2318} 4",
+        ),
+        Entry::new(Icon::Gear, "Open Settings", "Preferences", "\u{2318} ,"),
+        Entry::new(
+            Icon::Sidebar,
+            "Toggle Sidebar",
+            "Show or hide the repositories",
+            "\u{2318} B",
+        ),
+    ]
 }

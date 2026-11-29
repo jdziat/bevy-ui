@@ -4,7 +4,7 @@
 //! person, wears a 2 px border in its tint and a header washed with the same tint (a polished AppKit canvas marks a card the same
 //! way). Rounded corners and a hairline come from the skin (`surface::panel`); in the flat looks the card is a plain bordered box.
 
-use crate::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use crate::egui::{self, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use crate::pane::rgb;
 use bevy_ui_core::tokens::{Rgb, Tokens};
 
@@ -148,9 +148,6 @@ impl<'a> Card<'a> {
 pub fn header_wash(t: &Tokens, tint: Rgb) -> Rgb {
     crate::button::lerp(t.terminal, tint, 0.22)
 }
-
-#[allow(dead_code)]
-fn _color(_: Color32) {}
 
 #[cfg(test)]
 mod tests {

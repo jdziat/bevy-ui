@@ -5,7 +5,7 @@
 //! themselves for a screen reader, and use the macOS list selection (`list::row_marks`) so a selected row is the same tint here as in
 //! any list.
 
-use crate::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
+use crate::egui::{self, Color32, Pos2, Rect, RichText, Sense, Ui, Vec2};
 use crate::icons::{self, Icon};
 use crate::pane::rgb;
 use bevy_ui_core::status::Activity;
@@ -105,14 +105,8 @@ pub fn section_header(ui: &mut Ui, t: &Tokens, text: &str, expanded: Option<bool
     resp.clicked()
 }
 
-/// A repository: an icon, its name in the body weight, and a status dot at the right. `dot` is `None` for no dot.
-pub fn repo_row(
-    ui: &mut Ui,
-    t: &Tokens,
-    name: &str,
-    tint: Rgb,
-    dot: Option<Rgb>,
-) -> egui::Response {
+/// A repository: its name in the body weight, and a status dot at the right. `dot` is `None` for no dot.
+pub fn repo_row(ui: &mut Ui, t: &Tokens, name: &str, dot: Option<Rgb>) -> egui::Response {
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), REPO_ROW_H), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
@@ -364,9 +358,6 @@ pub fn active_agents(ui: &mut Ui, t: &Tokens, agents: &[Agent]) -> Option<usize>
     pressed
 }
 
-#[allow(dead_code)]
-fn _stroke_kind_is_used(_: StrokeKind) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,13 +404,7 @@ mod tests {
                     &mut sel,
                 );
                 section_header(ui, t, "Repositories", Some(true));
-                repo_row(
-                    ui,
-                    t,
-                    "Kingfisher",
-                    [0x3b, 0x82, 0xf6],
-                    Some([0x3b, 0x82, 0xf6]),
-                );
+                repo_row(ui, t, "Kingfisher", Some([0x3b, 0x82, 0xf6]));
                 worktree_row(
                     ui,
                     t,

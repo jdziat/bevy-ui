@@ -140,6 +140,17 @@ after=$(region_rgb "$OUT/shell-1.png" 6x20+280+103)
 stop
 check "macOS shell ran without a panic" "$panics"
 
+# 7c. The command palette: opens with an initial query, shows a highlighted (accent) row, and its rows are filtered.
+rm -rf "$OUT/cfg-p"; mkdir -p "$OUT/cfg-p"
+SHELL_PALETTE=launch BEVY_UI_CONFIG_DIR="$OUT/cfg-p" BEVY_UI_DESKTOP=macos "$EX/shell" > "$OUT/shell-p.log" 2>&1 & PID=$!
+sleep 11; shot "$OUT/palette-0.png"; stop
+hi=$(region_rgb "$OUT/palette-0.png" 30x10+330+195)    # the highlighted row's left edge
+set -- $hi; [ "$3" -gt "$1" ] && [ "$3" -gt 150 ]; check "palette: the highlighted row is the accent blue ($hi)" $?
+row=$(region_rgb "$OUT/palette-0.png" 30x10+330+240)   # the next row, not highlighted
+[ "$row" != "$hi" ]; check "palette: only one row is highlighted" $?
+n=$(region_rgb "$OUT/palette-0.png" 30x10+330+390)     # below the four matches: the palette ends, so this is the page, not a row
+[ "$n" != "$row" ]; check "palette: the list is filtered to the matches" $?
+
 # 8. The screen reader bridge: a real AT-SPI client (what Orca uses) reads the app's tree and finds named, role-correct controls.
 tree=$(dbus-run-session -- "$ROOT/scripts/e2e/atspi.sh" 2>/dev/null)
 if [ "$tree" = "SKIP" ] || ! command -v dbus-run-session >/dev/null; then
