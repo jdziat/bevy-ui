@@ -9,7 +9,22 @@ license.workspace = true
 [dependencies]
 bevy-ui-core = { path = "../bevy-ui-core" }
 bevy-ui-kit = { path = "../bevy-ui-kit" }
-bevy = "0.18"
+# Only what a windowed 2D UI needs: no audio, gamepad, 3D, glTF or scene stack (so no ALSA on Linux, no CoreAudio SDK on macOS).
+bevy = { version = "0.18", default-features = false, features = [
+    "std",
+    "async_executor",
+    "multi_threaded",
+    "bevy_log",
+    "bevy_asset",
+    "bevy_window",
+    "bevy_winit",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_camera",
+    "bevy_color",
+    "x11",
+    "wayland",
+] }
 bevy_egui = { version = "0.39", features = ["accesskit"] }
 serde_json = "1"
 # Native file dialogs: the platform's own panels on macOS and Windows, the desktop portal (D-Bus, no GTK) on Linux.
@@ -19,5 +34,9 @@ rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "t
 tokio = { version = "1", default-features = false, features = ["rt"], optional = true }
 
 [features]
-default = ["dialogs"]
+default = ["dialogs", "screen-reader"]
+# Expose the accessibility tree to Linux screen readers (Orca) over AT-SPI. macOS (VoiceOver) and Windows (Narrator) need no feature.
+# Upstream `accesskit_unix` panics on its own thread when a session bus exists but the AT-SPI bus socket does not (a minimal
+# container, a CI runner); the app keeps running, so turn this off only for such environments.
+screen-reader = ["bevy/accesskit_unix"]
 dialogs = ["dep:rfd", "dep:tokio"]

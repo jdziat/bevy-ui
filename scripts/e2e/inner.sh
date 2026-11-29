@@ -10,6 +10,9 @@ export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.jso
 FAILS=0
 ok()   { echo "ok    $1"; }
 fail() { echo "FAIL  $1"; FAILS=$((FAILS+1)); }
+# Panics in a log, except accesskit_unix's own: it panics on its thread when a session bus exists but the AT-SPI bus socket does not
+# (a runner, a minimal container). Upstream defect; the app keeps running, which the other checks prove.
+panics_in() { grep panicked "$1" | grep -vc accesskit_unix; }
 check() { if [ "$2" = "0" ]; then ok "$1"; else fail "$1"; fi; }
 
 # The mean colour of a region of a PNG, as "r g b" (0-255).
@@ -25,7 +28,7 @@ shot() { import -window root "$1"; }
 # 1. Every skin starts, draws, and puts its window controls where the skin says.
 for skin in gnome windows kde macos; do
   launch hello "$OUT/cfg-$skin" $skin; sleep 11; shot "$OUT/hello-$skin.png"
-  panics=$(grep -c panicked "$OUT/hello.log"); stop
+  panics=$(panics_in "$OUT/hello.log"); stop
   check "hello starts on the $skin skin without a panic" "$panics"
   case $skin in
     macos) c=$(region_rgb "$OUT/hello-$skin.png" 10x10+14+14) ;;     # the first traffic light, left
@@ -69,6 +72,13 @@ BEVY_UI_CONFIG_DIR="$OUT/cfg-w" "$EX/gallery" > "$OUT/gallery.log" 2>&1 & PID=$!
 sleep 10; geo=$(xwininfo -root -tree 2>/dev/null | grep '"Gallery"' | grep -o '[0-9]*x[0-9]*+[0-9]*+[0-9]*' | head -1); stop
 [ "$geo" = "900x610+210+130" ]; check "a relaunch opens the window where it was left ($geo)" $?
 
+# 4b. A window the OS maximises (not our button) is remembered as maximised, and restoring it is remembered too.
+BEVY_UI_CONFIG_DIR="$OUT/cfg-w" "$EX/gallery" > "$OUT/gallery.log" 2>&1 & PID=$!
+sleep 10; python3 -I "$ROOT/scripts/e2e/wm_maximise.py" Gallery on >/dev/null; sleep 4
+grep -q '"maximised": true' "$W"; check "a window maximised by the OS is saved as maximised" $?
+python3 -I "$ROOT/scripts/e2e/wm_maximise.py" Gallery off >/dev/null; sleep 4; stop
+grep -q '"maximised": false' "$W"; check "restoring it is saved too" $?
+
 # 5. A window saved on a monitor that is gone opens on screen.
 rm -rf "$OUT/cfg-m"; mkdir -p "$OUT/cfg-m/bevy-ui-gallery"
 echo '{"version":1,"width":800.0,"height":500.0,"x":9000,"y":6000,"maximised":false}' > "$OUT/cfg-m/bevy-ui-gallery/window.json"
@@ -91,7 +101,7 @@ toast=$(region_rgb "$OUT/notes-2.png" 200x40+900+660); plain=$(region_rgb "$OUT/
 python3 -I "$ROOT/scripts/e2e/click.py" 948,677 >/dev/null; sleep 1; shot "$OUT/notes-3.png"
 gone=$(region_rgb "$OUT/notes-3.png" 200x40+900+660)
 [ "$gone" = "$plain" ]; check "Undo clears the toast" $?
-panics=$(grep -c panicked "$OUT/notes.log"); stop
+panics=$(panics_in "$OUT/notes.log"); stop
 check "the notes flow ran without a panic" "$panics"
 
 # 7. Dialogs fail loudly, never hang: no session bus is an error toast.

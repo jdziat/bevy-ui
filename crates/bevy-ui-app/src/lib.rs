@@ -397,6 +397,7 @@ impl Plugin for BevyUiPlugin {
                     resolve_look,
                     save_settings,
                     apply_chrome_actions,
+                    track_maximised,
                     remember_window,
                 )
                     .chain(),
@@ -652,6 +653,25 @@ fn restore_maximised(
         && let Ok(mut w) = windows.single_mut()
     {
         w.set_maximized(true);
+    }
+}
+
+/// The window's real maximised state, from winit (the OS can maximise a window without our button: a native title bar, a tiling
+/// shortcut, a double click). Runs on the main thread, where winit's windows live.
+fn track_maximised(
+    _main_thread: bevy::ecs::system::NonSendMarker,
+    windows: Query<Entity, With<PrimaryWindow>>,
+    mut chrome: ResMut<WindowChrome>,
+) {
+    let Ok(entity) = windows.single() else {
+        return;
+    };
+    let now =
+        bevy::winit::WINIT_WINDOWS.with_borrow(|w| w.get_window(entity).map(|w| w.is_maximized()));
+    if let Some(now) = now {
+        if chrome.maximised != now {
+            chrome.maximised = now;
+        }
     }
 }
 

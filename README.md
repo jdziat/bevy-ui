@@ -65,14 +65,14 @@ cargo run -p bevy-ui-app --example theme -- check mine.json         # check one
 
 ## Verified, and not
 
-`scripts/e2e.sh` runs the examples in a virtual X display with injected mouse input and asserts on what they draw and write. 19
+`scripts/e2e.sh` runs the examples in a virtual X display with injected mouse input and asserts on what they draw and write. 21
 checks, all passing on Linux:
 
 - every skin (GNOME, KDE, Windows, macOS) starts without a panic and draws its window controls;
 - a saved light choice draws a light page; a user theme's accent reaches the Primary button, and an edit to the file changes it
   while the app runs;
-- the window's size and position are written after a move and restored on relaunch; a position on a monitor that is gone opens on
-  screen;
+- the window's size and position are written after a move and restored on relaunch; a window the OS maximises (not the app's
+  button) is saved as maximised and its restore is saved too; a position on a monitor that is gone opens on screen;
 - the notes app: New note adds a row, Delete asks and shows an Undo toast, Undo clears it;
 - Open without a D-Bus session shows an error toast instead of hanging.
 
@@ -80,14 +80,19 @@ The checks were tried against deliberate breakage (title bar not drawn, position
 also 882 unit and integration tests. The window manager's move is emulated by sending the synthetic `ConfigureNotify` a real one
 sends, since the virtual display has no window manager.
 
-**Not run on real macOS or Windows hardware.** The Windows build type-checks (`x86_64-pc-windows-gnu`); macOS does not type-check
-from Linux because Bevy's `blake3` needs an Apple C toolchain. CI builds and tests on all three OSes and runs the e2e suite on Linux;
-that is the check to trust for macOS and Windows. The OS reads for dark mode, accent and contrast on macOS and Windows parse the
-commands' output (tested against sample output) but have not been run against the real commands. Native file dialogs were only
-exercised on their failure path (no session bus), not with a real picker.
+**Not run on real macOS or Windows hardware.** Both targets type-check from Linux: the app crate and every example for
+`x86_64-pc-windows-gnu`, and for `x86_64-apple-darwin` once `blake3`'s `pure` feature is set (Bevy's `blake3` otherwise needs an Apple C
+toolchain; the setting is a local-only edit, not in the repo). Type-checking is not running. CI builds and tests on all three OSes
+and runs the e2e suite on Linux only, and no remote has been pushed to yet, so those jobs have never run. The OS reads for dark mode,
+accent and contrast on macOS and Windows parse the commands' output (tested against sample output) but have not been run against the
+real commands. Native file dialogs were only exercised on their failure path (no session bus), not with a real picker. The Linux screen
+reader bridge (`screen-reader` feature, AT-SPI) compiles and starts but was not tested with Orca.
 
-Known gaps: the macOS menu bar is not wired (egui menus are drawn in the window), and a window maximised by the OS rather than by the
-app's own button is not remembered as maximised.
+Linux screen readers: Bevy does not enable `accesskit_unix` by default, so an app has no accessibility tree on Linux without the
+`screen-reader` feature, which this crate turns on. Upstream `accesskit_unix` panics on its own thread when a session bus exists but the
+AT-SPI bus socket does not (a minimal container or CI runner); the app keeps running. Turn the feature off for such environments.
+
+Known gap: the macOS menu bar is not wired (egui menus are drawn in the window).
 
 ## Licence
 
