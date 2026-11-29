@@ -55,6 +55,34 @@ jobs:
       - name: Run the examples with injected input and assert on what they draw and write
         run: scripts/e2e.sh
 
+  smoke:
+    name: gui smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p bevy-ui-app --examples
+      - name: macOS - the OS reads, then each app opens a window and draws
+        if: runner.os == 'macOS'
+        run: scripts/smoke/macos.sh
+      - name: Windows - the OS reads, then each app opens a window and draws
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/smoke/windows.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ matrix.os }}
+          path: |
+            /tmp/bevy-ui-smoke
+            ${{ runner.temp }}/bevy-ui-smoke
+          if-no-files-found: ignore
+
   lint:
     runs-on: ubuntu-latest
     steps:

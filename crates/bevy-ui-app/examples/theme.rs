@@ -25,6 +25,19 @@ fn skin_arg(arg: Option<&String>) -> Skin {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        // What this OS says about dark mode, accent, contrast and motion: the real reads (`defaults`, `reg query`, the portal), for CI on
+        // a real macOS or Windows machine.
+        Some("os") => {
+            use bevy_ui_app::os::{OsValueSource, RealOsValues};
+            let v = RealOsValues.read(bevy_ui_app::os::Deadline::after(
+                std::time::Duration::from_secs(10),
+            ));
+            println!("prefers_dark={:?}", v.prefers_dark);
+            println!("accent={:?}", v.accent);
+            println!("reduced_motion={:?}", v.reduced_motion);
+            println!("high_contrast={:?}", v.high_contrast);
+            ExitCode::SUCCESS
+        }
         Some("list") => {
             for t in Theme::all() {
                 println!("{:<20} {}", t.id(), t.label());
