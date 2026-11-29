@@ -32,7 +32,7 @@ use bevy_ui_core::tokens::Tokens;
 pub const ROWS: usize = 20;
 /// Rows in the virtual list.
 pub const VIRTUAL_ROWS: usize = 10_000;
-const ROW_H: f32 = 24.0;
+const ROW_H: f32 = 24.0; // the fallback; the skin's own row height (`button::row_h`) is used when it has one
 /// Under this viewport width the controls are drawn as stacked state groups instead of the wide grid (which would clip at the focus
 /// column: the grid is about 900 px wide).
 pub const GRID_MIN_W: f32 = 700.0;
@@ -342,12 +342,13 @@ fn keep<T: Clone + Send + Sync + 'static>(ui: &Ui, id: Id, v: T) {
 
 /// A 20 row list and a 20 row tree side by side (stacked when the page is narrow).
 pub fn lists(ui: &mut Ui, t: &Tokens, m: Motion, width: f32) {
+    let row_h = crate::button::row_h(ui.ctx(), ROW_H);
     let narrow = width < 700.0;
     let col = if narrow { width } else { (width - 16.0) / 2.0 };
     let body = |ui: &mut Ui| {
         let sid = Id::new("board-list-state");
         let mut st: ListState = kept(ui, sid, |s: &mut ListState| s.select(2, None));
-        boxed(ui, Vec2::new(col, ROWS as f32 * ROW_H), |ui| {
+        boxed(ui, Vec2::new(col, ROWS as f32 * row_h), |ui| {
             list(
                 ui,
                 "board-list",
@@ -355,7 +356,7 @@ pub fn lists(ui: &mut Ui, t: &Tokens, m: Motion, width: f32) {
                 &mut st,
                 "Agents",
                 ROWS,
-                ROW_H,
+                row_h,
                 |i| RowInfo::new(format!("Agent {}", i + 1)).copyable(),
                 |ui, rc| {
                     row_label(
@@ -395,7 +396,7 @@ pub fn lists(ui: &mut Ui, t: &Tokens, m: Motion, width: f32) {
             }
             s.list.select(1, Some(1));
         });
-        boxed(ui, Vec2::new(col, ROWS as f32 * ROW_H), |ui| {
+        boxed(ui, Vec2::new(col, ROWS as f32 * row_h), |ui| {
             tree(
                 ui,
                 "board-tree",
@@ -403,7 +404,7 @@ pub fn lists(ui: &mut Ui, t: &Tokens, m: Motion, width: f32) {
                 &mut st,
                 "Files",
                 &nodes,
-                ROW_H,
+                row_h,
                 m.reduced_motion,
                 |ui, rc, node, x| row_label(ui, t, rc.rect, x, &node.label),
             );
@@ -425,14 +426,15 @@ pub fn lists(ui: &mut Ui, t: &Tokens, m: Motion, width: f32) {
 
 /// A virtualised list of 10,000 rows in a fixed viewport.
 pub fn virtual_rows(ui: &mut Ui, t: &Tokens, m: Motion, width: f32) {
+    let row_h = crate::button::row_h(ui.ctx(), ROW_H);
     let sid = Id::new("board-virtual-state");
     let mut st: ListState = kept(ui, sid, |s: &mut ListState| s.select(3, None));
-    boxed(ui, Vec2::new(width, 6.0 * ROW_H), |ui| {
+    boxed(ui, Vec2::new(width, 6.0 * row_h), |ui| {
         let opts = VirtualOptions {
             name: "Events",
-            row_height: ROW_H,
+            row_height: row_h,
             count: VIRTUAL_ROWS,
-            height: Some(6.0 * ROW_H),
+            height: Some(6.0 * row_h),
             reduced_motion: m.reduced_motion,
             kind: ListKind::List,
             ..VirtualOptions::default()

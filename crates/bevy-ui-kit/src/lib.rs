@@ -16,6 +16,7 @@ pub mod diff;
 pub mod field;
 pub mod fluent_motion;
 pub mod focus_trap;
+pub mod glass;
 pub mod gnome_motion;
 pub mod highlight;
 pub mod icons;

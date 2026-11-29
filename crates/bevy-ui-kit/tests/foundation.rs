@@ -495,7 +495,7 @@ fn a_selected_row_is_a_rounded_rectangle_from_r_control_not_a_capsule() {
         });
         let sel = rects(&d.shapes)
             .into_iter()
-            .find(|r| r.fill == px(t.segment) && r.rect.height() <= 24.0 && r.rect.width() > 200.0)
+            .find(|r| r.fill == px(t.segment) && r.rect.height() <= 34.0 && r.rect.width() > 200.0)
             .expect("selected row fill");
         assert!(
             (sel.corner_radius.nw as f32) < sel.rect.height() / 2.0 - 2.0,

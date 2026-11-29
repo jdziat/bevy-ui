@@ -485,9 +485,9 @@ pub fn field_h(ctx: &egui::Context, size: Size) -> f32 {
 /// The corner radius of a field: a capsule in the capsule family (so a search field matches the cluster beside it), the skin's own
 /// elsewhere.
 pub fn field_radius(ctx: &egui::Context, height: f32, search: bool) -> Option<CornerRadius> {
-    // A search field is always a capsule here; a text field becomes one at the Regular size and up (the compact 22 high field of a form
-    // row keeps the small radius the form rows are laid out for).
-    (is_capsule(ctx) && (search || height >= REGULAR_H - 0.5))
+    // A search field is always a capsule here; a text field becomes one at the Large size (34 high), while the Regular 28 high field of a
+    // form row keeps the 8 px radius the form rows are laid out for.
+    (is_capsule(ctx) && (search || height >= crate::button::LARGE_H - 0.5))
         .then(|| CornerRadius::same(capsule_u8(height)))
 }
 

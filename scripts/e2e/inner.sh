@@ -152,7 +152,7 @@ n=$(region_rgb "$OUT/palette-0.png" 30x10+330+390)     # below the four matches:
 [ "$n" != "$row" ]; check "palette: the list is filtered to the matches" $?
 
 # 8. The screen reader bridge: a real AT-SPI client (what Orca uses) reads the app's tree and finds named, role-correct controls.
-tree=$(dbus-run-session -- "$ROOT/scripts/e2e/atspi.sh" 2>/dev/null)
+tree=$(dbus-run-session -- "$ROOT/scripts/e2e/atspi.sh" 2>"$OUT/atspi-diag.txt")
 if [ "$tree" = "SKIP" ] || ! command -v dbus-run-session >/dev/null; then
   echo "skip  screen reader tree (no at-spi-bus-launcher or dbus-run-session)"
 else
@@ -163,6 +163,7 @@ fi
 
 if [ "$FAILS" -gt 0 ]; then
   echo
+  [ -f "$OUT/atspi-diag.txt" ] && { echo "--- atspi-diag.txt"; sed 's/\x1b\[[0-9;]*m//g' "$OUT/atspi-diag.txt" | tail -20; }
   echo "--- diagnostics (a failed run needs the app's own words) ---"
   echo "VK_ICD_FILENAMES=$VK_ICD_FILENAMES"; ls /usr/share/vulkan/icd.d/ 2>&1 | head
   for l in hello gallery notes; do

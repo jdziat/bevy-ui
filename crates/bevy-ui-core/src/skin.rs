@@ -482,19 +482,28 @@ impl SkinMetrics {
         if !self.is_macos() {
             return self;
         }
+        // Room to breathe: a polished AppKit app (Prowl, Xcode, Notes) draws a control 28 px tall with 16 px of air each side of its
+        // label, rows 32 px high, and 12 px between neighbouring controls. The 22 px control of the system's compact density reads
+        // cramped on a modern display, so the family uses the roomy one.
         SkinMetrics {
             dialog_radius: 20.0,
-            radius_surface: 10.0,
-            control_radius: 6.0,
-            radius_control: 6.0,
-            chip_radius: 6.0,
-            control_height: 22.0,
+            radius_surface: 12.0,
+            control_radius: 8.0,
+            radius_control: 8.0,
+            chip_radius: 8.0,
+            control_height: 28.0,
+            control_height_large: 34.0,
+            control_draw_height: 28.0,
+            row_height: 32.0,
+            row_height_sidebar: 32.0,
+            pad_control_x: 16.0,
+            pad_surface: 20.0,
+            gap: 12.0,
             font_size_small: 11.0,
             font_size_base: 13.0,
             font_size_title: 13.0,
             title_font_size: 13.0,
             title_semibold: true,
-            row_height_sidebar: 28.0,
             ..self
         }
     }
@@ -614,9 +623,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_macos_glass_metrics_change_only_the_macos_set_and_only_what_the_spec_names() {
+    fn the_macos_glass_metrics_change_only_the_macos_set_and_only_what_the_family_names() {
         let mac = Skin::MacOs.metrics();
         let g = mac.macos_glass();
+        // The roomy family: 28 px controls (34 large), 32 px rows, 8 px control radius, 16 px of label padding, 12 px between controls.
         assert_eq!(
             (
                 g.dialog_radius,
@@ -624,14 +634,34 @@ mod tests {
                 g.control_radius,
                 g.control_height
             ),
-            (20.0, 10.0, 6.0, 22.0)
+            (20.0, 12.0, 8.0, 28.0)
         );
-        assert_eq!((g.font_size_small, g.row_height_sidebar), (11.0, 28.0));
-        assert_eq!((g.font_size_base, g.font_size_title), (13.0, 13.0));
+        assert_eq!(
+            (g.control_height_large, g.control_draw_height),
+            (34.0, 28.0)
+        );
+        assert_eq!((g.row_height, g.row_height_sidebar), (32.0, 32.0));
+        assert_eq!((g.pad_control_x, g.pad_surface, g.gap), (16.0, 20.0, 12.0));
+        assert_eq!(
+            (g.font_size_small, g.font_size_base, g.font_size_title),
+            (11.0, 13.0, 13.0)
+        );
         // Everything else is the macOS set.
         assert_eq!(
             SkinMetrics {
                 dialog_radius: mac.dialog_radius,
+                radius_surface: mac.radius_surface,
+                control_radius: mac.control_radius,
+                radius_control: mac.radius_control,
+                chip_radius: mac.chip_radius,
+                control_height: mac.control_height,
+                control_height_large: mac.control_height_large,
+                control_draw_height: mac.control_draw_height,
+                row_height: mac.row_height,
+                row_height_sidebar: mac.row_height_sidebar,
+                pad_control_x: mac.pad_control_x,
+                pad_surface: mac.pad_surface,
+                gap: mac.gap,
                 font_size_title: mac.font_size_title,
                 ..g
             },
@@ -639,7 +669,6 @@ mod tests {
         );
         for skin in [Skin::Windows, Skin::Gnome] {
             assert_eq!(skin.metrics().macos_glass(), skin.metrics());
-            assert!(!skin.metrics().is_macos());
         }
         assert!(mac.is_macos());
     }

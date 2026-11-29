@@ -10,10 +10,18 @@ fi
 export BEVY_UI_CONFIG_DIR="${E2E_OUT:-/tmp/bevy-ui-e2e}/cfg-atspi"
 LAUNCHER=$(ls /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launcher 2>/dev/null | head -1)
 [ -n "$LAUNCHER" ] || { echo "SKIP"; exit 0; }
-"$LAUNCHER" --launch-immediately >/dev/null 2>&1 &
-sleep 2
-"$ROOT/target/debug/examples/hello" >/dev/null 2>&1 &
+LOG="${E2E_OUT:-/tmp/bevy-ui-e2e}/atspi"
+mkdir -p "$LOG"
+"$LAUNCHER" --launch-immediately >"$LOG/launcher.log" 2>&1 &
+sleep 3
+GTK_A11Y=atspi "$ROOT/target/debug/examples/hello" >"$LOG/app.log" 2>&1 &
 APP=$!
-sleep 12
-python3 -I "$ROOT/scripts/e2e/atspi_tree.py" 2>/dev/null
+# A slow runner can need longer than a workstation for the app to register on the bus: ask again until the app appears.
+for try in 1 2 3 4 5 6; do
+  sleep 6
+  python3 -I "$ROOT/scripts/e2e/atspi_tree.py" >"$LOG/tree.txt" 2>"$LOG/tree.err"
+  grep -q '|Click me' "$LOG/tree.txt" && break
+done
+cat "$LOG/tree.txt"
+{ echo "--- atspi diagnostics (tries: $try)"; echo "env: DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"; echo "--- launcher.log"; tail -5 "$LOG/launcher.log"; echo "--- tree.err"; tail -5 "$LOG/tree.err"; echo "--- tree.txt lines: $(wc -l < "$LOG/tree.txt")"; } >&2
 kill $APP 2>/dev/null

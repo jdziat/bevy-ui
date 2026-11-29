@@ -131,6 +131,7 @@ impl<'a> Toolbar<'a> {
             let r = egui::Rect::from_center_size(bar.center(), size);
             let p = ui.painter();
             p.rect_filled(r, size.y / 2.0, rgb(capsule_fill(t)));
+            crate::glass::rim(p, r, size.y / 2.0, t);
             p.galley(
                 egui::pos2(r.left() + 14.0, r.center().y - g.size().y / 2.0),
                 g,
@@ -161,6 +162,7 @@ impl<'a> Toolbar<'a> {
                 bg,
                 egui::Shape::rect_filled(cap, cap.height() / 2.0, rgb(capsule_fill(t))),
             );
+            crate::glass::rim(ui.painter(), cap, cap.height() / 2.0, t);
         }
         out
     }
@@ -212,6 +214,7 @@ fn pill(ui: &mut Ui, t: &Tokens, text: &str, action: Option<Icon>) -> bool {
         capsule_fill(t)
     };
     p.rect_filled(rect, size.y / 2.0, rgb(fill));
+    crate::glass::rim(p, rect, size.y / 2.0, t);
     p.galley(
         egui::pos2(rect.left() + 14.0, rect.center().y - g.size().y / 2.0),
         g,

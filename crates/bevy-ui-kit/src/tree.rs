@@ -22,9 +22,9 @@ pub struct TreeNode {
 }
 
 /// Points of indent per level, from the spacing tokens.
-pub const LEVEL_INDENT: f32 = SPACING[3];
+pub const LEVEL_INDENT: f32 = SPACING[4];
 /// The width reserved for the disclosure chevron.
-pub const CHEVRON_W: f32 = 20.0;
+pub const CHEVRON_W: f32 = 22.0;
 
 /// Indices into `nodes` of the rows on screen: every node except those under a collapsed ancestor.
 pub fn visible_rows(nodes: &[TreeNode], expanded: &HashSet<u64>) -> Vec<usize> {
@@ -218,7 +218,7 @@ pub fn tree(
         info,
         |ui, rc| {
             let n = &nodes[vis[rc.index]];
-            let x0 = rc.rect.left() + 8.0 + n.level as f32 * LEVEL_INDENT;
+            let x0 = rc.rect.left() + 14.0 + n.level as f32 * LEVEL_INDENT;
             let chev = egui::Rect::from_min_size(
                 egui::pos2(x0, rc.rect.top()),
                 egui::vec2(CHEVRON_W, rc.rect.height()),

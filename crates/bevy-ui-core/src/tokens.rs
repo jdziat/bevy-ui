@@ -894,8 +894,8 @@ impl Tokens {
         t.term_cursor_accent = t.terminal;
         // 2: sheet 20, card 10, control 6 (the geometry of the glass look).
         t.r_panel = 20.0;
-        t.r_card = 10.0;
-        t.r_control = 6.0;
+        t.r_card = 12.0;
+        t.r_control = 8.0;
         t.macos_flat = true;
         t
     }
@@ -935,17 +935,20 @@ impl Tokens {
             blend(black, t.panel_top, 0.06)
         };
         // 1.6 and 1.7 selection, over the sidebar fill.
-        t.accent = pick(0x0a84ff, 0x007aff);
+        // Liquid Glass is monochrome: the "accent" is a mid gray (dark `#6e6e73`, light `#48484a`), so a switch that is on, a checked box,
+        // the focus ring, a link and a selection are gray, never blue. The knob of a switch is white, so the track is dark enough for it.
+        t.accent = pick(0x6e6e73, 0x48484a);
         t.accent_to = t.accent;
         t.on_accent = if contrast(white, t.accent) >= 4.5 {
             white
         } else {
             black
         };
+        // The selection is a veil of the ink over the sidebar fill, not a colour.
         t.selection = if dark {
-            blend(t.accent, t.dune, 0.22)
+            blend(white, t.dune, 0.11)
         } else {
-            blend(t.accent, t.dune, 0.16)
+            blend(black, t.dune, 0.09)
         };
         t.selection_inactive = if dark {
             blend(white, t.dune, 0.10)
@@ -975,8 +978,8 @@ impl Tokens {
         t.term_cursor_accent = t.terminal;
         // 2.3 sheet 20, card 10, control 6.
         t.r_panel = 20.0;
-        t.r_card = 10.0;
-        t.r_control = 6.0;
+        t.r_card = 12.0;
+        t.r_control = 8.0;
         t.macos_glass = true;
         t
     }
@@ -2066,7 +2069,7 @@ mod macos_glass_tests {
         assert_eq!((d.idle, l.idle), (hex(0x98989d), hex(0x6e6e73)));
         assert_eq!((d.terminal, l.terminal), (hex(0x1c1c1e), hex(0x1c1c1e)));
         assert_eq!((d.term_bg, l.term_bg), (d.terminal, l.terminal));
-        assert_eq!((d.accent, l.accent), (hex(0x0a84ff), hex(0x007aff)));
+        assert_eq!((d.accent, l.accent), (hex(0x6e6e73), hex(0x48484a)));
         // 1.2: the sidebar fill is the translucent fill over the ground, solid.
         assert_eq!(d.dune, blend(hex(0x2a2c31), d.app_bg, 0.78));
         assert_eq!(l.dune, blend(hex(0xf5f5f7), l.app_bg, 0.72));
@@ -2075,14 +2078,14 @@ mod macos_glass_tests {
         assert_eq!(l.input, blend([0; 3], l.panel_top, 0.05));
         assert_eq!(d.line, blend([255; 3], d.panel_top, 0.10));
         assert_eq!(l.line, blend([0; 3], l.panel_top, 0.10));
-        // 1.6 and 1.7: the accent at 0.22 and 0.16 on rows, the inactive window grey.
-        assert_eq!(d.selection, blend(hex(0x0a84ff), d.dune, 0.22));
-        assert_eq!(l.selection, blend(hex(0x007aff), l.dune, 0.16));
+        // 1.6 and 1.7: a veil of the ink over the sidebar (white 11 percent, black 9 percent), not an accent tint: the glass is monochrome.
+        assert_eq!(d.selection, blend([255; 3], d.dune, 0.11));
+        assert_eq!(l.selection, blend([0; 3], l.dune, 0.09));
         assert_eq!(d.selection_inactive, blend([255; 3], d.dune, 0.10));
         assert_eq!(l.selection_inactive, blend([0; 3], l.dune, 0.08));
-        // 2.3: sheet 20, card 10, control 6.
+        // 2.3: sheet 20, card 12, control 8 (a step rounder than the system's compact 10 and 6).
         for t in [&d, &l] {
-            assert_eq!((t.r_panel, t.r_card, t.r_control), (20.0, 10.0, 6.0));
+            assert_eq!((t.r_panel, t.r_card, t.r_control), (20.0, 12.0, 8.0));
         }
         // What the spec does not name keeps the theme's value.
         for th in GLASS {
@@ -3275,7 +3278,7 @@ mod macos_flat_tests {
         assert_eq!((d.idle, l.idle), (hex(0x98989d), hex(0x636368)));
         assert_eq!((d.terminal, l.terminal), (hex(0x1c1c1e), hex(0x1c1c1e)));
         assert_eq!((d.term_bg, l.term_bg), (d.terminal, l.terminal));
-        assert_eq!((d.r_panel, d.r_card, d.r_control), (20.0, 10.0, 6.0));
+        assert_eq!((d.r_panel, d.r_card, d.r_control), (20.0, 12.0, 8.0));
         // The hairline: white 0.10 over the pane, black 0.10 over it.
         assert_eq!(d.line, blend([255; 3], d.panel_top, 0.10));
         assert_eq!(l.line, blend([0; 3], l.panel_top, 0.10));
@@ -3464,7 +3467,7 @@ mod macos_flat_tests {
         let f = Skin::MacOs.metrics().macos_family();
         assert_eq!(
             (f.control_height, f.row_height_sidebar, f.dialog_radius),
-            (22.0, 28.0, 20.0)
+            (28.0, 32.0, 20.0)
         );
     }
 }

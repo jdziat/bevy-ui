@@ -146,6 +146,7 @@ impl<'a> Palette<'a> {
                     Stroke::new(1.0, rgb(t.line)),
                     egui::StrokeKind::Inside,
                 );
+                crate::glass::rim(p, rect, RADIUS, t);
                 // The search field.
                 let field = Rect::from_min_size(rect.min, Vec2::new(WIDTH, FIELD_H));
                 let mut child = ui.new_child(

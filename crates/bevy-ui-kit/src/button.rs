@@ -147,14 +147,16 @@ pub fn capsule_radius(height: f32) -> u8 {
 }
 
 /// The height of a Regular control of the glass pair.
-pub const REGULAR_H: f32 = 22.0;
+pub const REGULAR_H: f32 = 28.0;
 /// The height of a Large control of the glass pair.
-pub const LARGE_H: f32 = 28.0;
+pub const LARGE_H: f32 = 34.0;
 /// The corner radius of a Regular and of a Large control of the glass pair.
-pub const REGULAR_RADIUS: f32 = 6.0;
-pub const LARGE_RADIUS: f32 = 8.0;
+pub const REGULAR_RADIUS: f32 = 8.0;
+pub const LARGE_RADIUS: f32 = 10.0;
 /// The room a Large text button leaves each side of its label (Regular: `BUTTON_PAD_X`).
-pub const LARGE_PAD_X: f32 = 16.0;
+pub const LARGE_PAD_X: f32 = 20.0;
+/// The room a Regular text button leaves each side of its label in the macOS family (every other skin: `BUTTON_PAD_X`).
+pub const MACOS_PAD_X: f32 = 16.0;
 
 impl ControlSize {
     pub const ALL: [ControlSize; 2] = [ControlSize::Regular, ControlSize::Large];
@@ -178,7 +180,7 @@ impl ControlSize {
     /// The padding each side of a label in the glass pair.
     pub const fn pad_x(self) -> f32 {
         match self {
-            ControlSize::Regular => BUTTON_PAD_X,
+            ControlSize::Regular => MACOS_PAD_X,
             ControlSize::Large => LARGE_PAD_X,
         }
     }
@@ -379,8 +381,8 @@ pub const GLASS_RING_ALPHA: f32 = 0.5;
 /// The least contrast the focus ring keeps against the pane, a card and the sidebar (WCAG 1.4.11).
 pub const GLASS_RING_FLOOR: f64 = 3.0;
 /// The ring alpha (of 255) the pair draws, found by `glass_ring_alpha` for the dark and the light theme and held by a test.
-pub const GLASS_RING_ALPHA_DARK: u8 = 222;
-pub const GLASS_RING_ALPHA_LIGHT: u8 = 239;
+pub const GLASS_RING_ALPHA_DARK: u8 = 234;
+pub const GLASS_RING_ALPHA_LIGHT: u8 = 192;
 
 /// The widest standard ring a skin asks for (macOS: 3 px).
 const RING_W_MAX: f32 = 3.0;
@@ -1919,6 +1921,8 @@ pub fn text_button_width_for(
         KDE_LARGE_PAD_X
     } else if crate::theme::is_kde_flat(ctx) {
         KDE_PAD_X
+    } else if crate::theme::is_macos_family(ctx) {
+        MACOS_PAD_X
     } else {
         BUTTON_PAD_X
     };

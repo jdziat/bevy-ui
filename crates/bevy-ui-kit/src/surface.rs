@@ -72,15 +72,16 @@ pub fn region<R>(
 ) -> R {
     let frame = panel(t, radius);
     let room = ui.available_size();
-    frame
-        .show(ui, |ui| {
-            ui.set_min_size(room - egui::vec2(2.0, 2.0));
-            if floats(t) {
-                ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-            }
-            body(ui)
-        })
-        .inner
+    let shown = frame.show(ui, |ui| {
+        ui.set_min_size(room - egui::vec2(2.0, 2.0));
+        if floats(t) {
+            ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
+        }
+        body(ui)
+    });
+    // The Liquid Glass edge, drawn last so it sits over whatever the body painted to the edge.
+    crate::glass::rim(ui.painter(), shown.response.rect, radius, t);
+    shown.inner
 }
 
 #[cfg(test)]

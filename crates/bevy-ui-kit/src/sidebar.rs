@@ -43,6 +43,7 @@ pub fn icon_switcher(
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, SWITCHER_H), Sense::hover());
     ui.painter()
         .rect_filled(rect, SWITCHER_H / 2.0, rgb(t.input));
+    crate::glass::rim(ui.painter(), rect, SWITCHER_H / 2.0, t);
     let seg_w = (rect.width() - 4.0) / choices.len().max(1) as f32;
     let mut changed = false;
     for (i, (icon, name)) in choices.iter().enumerate() {

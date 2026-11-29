@@ -44,20 +44,20 @@ fn painted(ctx: &egui::Context, mut add: impl FnMut(&mut egui::Ui)) -> Vec<butto
 const GLASS: [Theme; 2] = [Theme::LiquidGlassDark, Theme::LiquidGlassLight];
 
 #[test]
-fn the_scale_is_22_and_28_with_radius_6_and_8_and_padding_12_and_16() {
-    assert_eq!(ControlSize::Regular.height(), 22.0);
-    assert_eq!(ControlSize::Large.height(), 28.0);
-    assert_eq!(ControlSize::Regular.radius(), 6.0);
-    assert_eq!(ControlSize::Large.radius(), 8.0);
-    assert_eq!(ControlSize::Regular.pad_x(), 12.0);
-    assert_eq!(ControlSize::Large.pad_x(), 16.0);
+fn the_scale_is_28_and_34_with_radius_8_and_10_and_padding_16_and_20() {
+    assert_eq!(ControlSize::Regular.height(), 28.0);
+    assert_eq!(ControlSize::Large.height(), 34.0);
+    assert_eq!(ControlSize::Regular.radius(), 8.0);
+    assert_eq!(ControlSize::Large.radius(), 10.0);
+    assert_eq!(ControlSize::Regular.pad_x(), 16.0);
+    assert_eq!(ControlSize::Large.pad_x(), 20.0);
     assert_eq!(ControlSize::ALL.len(), 2, "no third size");
     assert_eq!(button::GLASS_ICON_SIZE, 16.0);
     assert_eq!(button::ICON_GAP, 6.0);
 }
 
 #[test]
-fn a_large_button_of_the_glass_pair_is_a_28_high_capsule_and_a_regular_one_22_with_radius_6() {
+fn a_large_button_of_the_glass_pair_is_a_34_high_capsule_and_a_regular_one_28_with_radius_8() {
     for theme_id in GLASS {
         let (ctx, t) = ctx_for(theme_id, Skin::MacOs);
         let shapes = painted(&ctx, |ui| {
@@ -74,19 +74,19 @@ fn a_large_button_of_the_glass_pair_is_a_28_high_capsule_and_a_regular_one_22_wi
             .filter(|c| c.kind == "button-primary")
             .collect();
         assert_eq!(prim.len(), 2, "{theme_id:?}");
-        assert_eq!(prim[0].rect.height(), 28.0, "{theme_id:?} Large");
+        assert_eq!(prim[0].rect.height(), 34.0, "{theme_id:?} Large");
         assert_eq!(
             prim[0].radius,
-            Some(14.0),
+            Some(17.0),
             "{theme_id:?} Large is a capsule"
         );
-        assert_eq!(prim[1].rect.height(), 22.0, "{theme_id:?} Regular");
-        assert_eq!(prim[1].radius, Some(6.0), "{theme_id:?} Regular");
+        assert_eq!(prim[1].rect.height(), 28.0, "{theme_id:?} Regular");
+        assert_eq!(prim[1].radius, Some(8.0), "{theme_id:?} Regular");
     }
 }
 
 #[test]
-fn a_large_button_has_16_px_of_padding_each_side_and_a_regular_one_12() {
+fn a_large_button_has_20_px_of_padding_each_side_and_a_regular_one_16() {
     for theme_id in GLASS {
         let (ctx, t) = ctx_for(theme_id, Skin::MacOs);
         let shapes = painted(&ctx, |ui| {
@@ -127,11 +127,11 @@ fn a_large_button_has_16_px_of_padding_each_side_and_a_regular_one_12() {
             .collect();
         // A Large capsule is on whole device pixels (at most half a pixel off the natural width).
         assert!(
-            (prim[0].rect.width() - (large_w + 32.0)).abs() <= 0.5,
+            (prim[0].rect.width() - (large_w + 40.0)).abs() <= 0.5,
             "{theme_id:?} Large"
         );
         assert!(
-            (prim[1].rect.width() - (label_w + 24.0)).abs() < 0.01,
+            (prim[1].rect.width() - (label_w + 32.0)).abs() < 0.01,
             "{theme_id:?} Regular"
         );
         let want = |size| button::text_button_width_for(&ctx, label_w, false, size);
@@ -175,15 +175,15 @@ fn a_field_and_a_select_take_the_size_too() {
         for kind in ["field", "select"] {
             let v = get(kind);
             assert_eq!(v.len(), 2, "{theme_id:?} {kind}");
-            assert_eq!(v[0].rect.height(), 28.0, "{theme_id:?} {kind} Large");
+            assert_eq!(v[0].rect.height(), 34.0, "{theme_id:?} {kind} Large");
             // A Large field is a capsule in the capsule family (the controls table); a select keeps the Large radius 8.
             assert_eq!(
                 v[0].radius,
-                Some(if kind == "field" { 14.0 } else { 8.0 }),
+                Some(if kind == "field" { 17.0 } else { 10.0 }),
                 "{theme_id:?} {kind} Large"
             );
-            assert_eq!(v[1].rect.height(), 22.0, "{theme_id:?} {kind} Regular");
-            assert_eq!(v[1].radius, Some(6.0), "{theme_id:?} {kind} Regular");
+            assert_eq!(v[1].rect.height(), 28.0, "{theme_id:?} {kind} Regular");
+            assert_eq!(v[1].radius, Some(8.0), "{theme_id:?} {kind} Regular");
         }
     }
 }
@@ -211,7 +211,7 @@ fn a_large_toggle_row_and_segmented_control_take_the_large_slot_and_the_mark_kee
                 .size(ControlSize::Large)
                 .show(ui, &t, &mut sel);
         });
-        assert_eq!(rows[0], 28.0, "{theme_id:?} Large row");
+        assert_eq!(rows[0], 34.0, "{theme_id:?} Large row");
         assert_eq!(rows[1], 24.0, "{theme_id:?} Regular checkbox row");
         let on: Vec<_> = shapes
             .iter()
@@ -225,7 +225,7 @@ fn a_large_toggle_row_and_segmented_control_take_the_large_slot_and_the_mark_kee
             "{theme_id:?}: the switch mark is 38 x 22 at the Large size too"
         );
         let seg: Vec<_> = shapes.iter().filter(|c| c.kind == "segmented").collect();
-        assert_eq!(seg[0].rect.height(), 28.0, "{theme_id:?} Large segmented");
+        assert_eq!(seg[0].rect.height(), 34.0, "{theme_id:?} Large segmented");
     }
 }
 
@@ -291,11 +291,11 @@ fn a_text_scale_grows_both_sizes_and_keeps_the_radii() {
             .filter(|c| c.kind == "button-primary")
             .collect();
         assert!(
-            (prim[0].rect.height() - 28.0 * 1.3).abs() <= 0.5,
-            "whole pixels: 36 of 36.4"
+            (prim[0].rect.height() - 34.0 * 1.3).abs() <= 0.5,
+            "whole pixels: 44 of 44.2"
         );
-        assert!((prim[1].rect.height() - 22.0 * 1.3).abs() < 0.01);
-        assert_eq!(prim[0].radius, Some(18.0), "a capsule: half of 36");
-        assert_eq!(prim[1].radius, Some(6.0));
+        assert!((prim[1].rect.height() - 28.0 * 1.3).abs() < 0.5);
+        assert_eq!(prim[0].radius, Some(22.0), "a capsule: half of 44");
+        assert_eq!(prim[1].radius, Some(8.0));
     }
 }

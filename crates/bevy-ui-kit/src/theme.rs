@@ -1504,7 +1504,7 @@ mod tests {
             let got = skin_metrics(&ctx).unwrap();
             let want = floored(&Skin::MacOs.metrics().macos_family());
             assert_eq!(got, want, "{}", theme.id());
-            assert_eq!(got.control_height, 22.0);
+            assert_eq!(got.control_height, 28.0);
             assert_eq!(got.font_size_small, 11.0);
             assert!(is_macos_family(&ctx) && is_macos_flat(&ctx));
         }

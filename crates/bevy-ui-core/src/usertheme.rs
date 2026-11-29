@@ -3256,13 +3256,8 @@ mod tests {
         gd.sort_unstable();
         assert_eq!(
             gd,
-            vec![
-                "accent",
-                "accent_to",
-                "on_accent",
-                "selection",
-                "user_accent"
-            ]
+            // `on_accent` is white on both the neutral gray and the user's blue, so it does not move.
+            vec!["accent", "accent_to", "selection", "user_accent"]
         );
     }
 

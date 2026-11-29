@@ -119,11 +119,13 @@ fn primary_is_a_neutral_gray_button_never_blue() {
     // one step stronger than Secondary so it still reads as the default.
     for th in GLASS {
         let t = glass(th);
-        // The accent is still the system blue: toggles, selection and the ring use it.
+        // The glass is monochrome: the accent (switch, check, selection, ring) is a neutral gray too, never blue.
+        let spread = t.accent.iter().max().unwrap() - t.accent.iter().min().unwrap();
         assert!(
-            t.accent[2] > t.accent[0] + 80,
-            "{}: the accent stays blue",
-            th.id()
+            spread <= 8,
+            "{}: the accent {:?} is not gray",
+            th.id(),
+            t.accent
         );
         for st in [
             State::Rest,
@@ -352,7 +354,7 @@ fn the_glass_badge_caption_reads_on_its_tint() {
 // ---------------------------------------------------------------- shapes and sizes
 
 #[test]
-fn no_control_of_the_pair_has_an_outline_and_the_heights_are_22() {
+fn no_control_of_the_pair_has_an_outline_and_the_heights_are_28() {
     for th in GLASS {
         let t = glass(th);
         let mut text = String::new();
@@ -395,7 +397,7 @@ fn no_control_of_the_pair_has_an_outline_and_the_heights_are_22() {
                 c.kind,
                 c.stroke
             );
-            let want = if c.kind == "chip" { 18.0 } else { 22.0 };
+            let want = if c.kind == "chip" { 18.0 } else { 28.0 };
             if c.kind != "segmented" && c.kind != "segment-capsule" {
                 assert!(
                     (c.rect.height() - want).abs() < 0.01,
@@ -422,7 +424,7 @@ fn no_control_of_the_pair_has_an_outline_and_the_heights_are_22() {
 }
 
 #[test]
-fn the_hit_rect_stays_24_and_centred_on_the_22_px_drawing() {
+fn the_hit_rect_stays_24_and_centred_on_the_28_px_drawing() {
     for th in GLASS {
         let t = glass(th);
         let mut hit = Rect::NOTHING;
@@ -434,7 +436,7 @@ fn the_hit_rect_stays_24_and_centred_on_the_22_px_drawing() {
         let c = painted.iter().find(|c| c.kind == "button-primary").unwrap();
         assert!(hit.height() >= 24.0, "{}", hit.height());
         assert!((c.rect.center().y - hit.center().y).abs() < 0.01);
-        assert!((c.rect.height() - 22.0).abs() < 0.01);
+        assert!((c.rect.height() - 28.0).abs() < 0.01);
     }
 }
 

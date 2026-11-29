@@ -329,7 +329,13 @@ pub fn paint_row_state(ui: &egui::Ui, tokens: &Tokens, rc: &RowCtx, row: egui::R
         }
         return;
     }
-    let inner = row.shrink2(egui::vec2(2.0, 1.0));
+    // The macOS family insets the selection 6 px from the list's edges and 2 px from its neighbours, as a native sidebar does, so a
+    // selected row reads as a rounded chip inside the list and never touches its frame.
+    let inner = if tokens.is_macos_family() {
+        row.shrink2(egui::vec2(6.0, 2.0))
+    } else {
+        row.shrink2(egui::vec2(2.0, 1.0))
+    };
     let r = crate::list::row_radius(tokens, inner.height());
     if tokens.macos_glass {
         // The glass pair: the selection fades in over 200 ms and the hover fill over 120 ms, both eased out (at once under reduced
