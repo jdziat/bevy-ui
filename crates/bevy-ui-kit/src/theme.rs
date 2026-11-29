@@ -15,8 +15,8 @@ use crate::egui::{
     epaint::AlphaFromCoverage,
     style::{Selection, WidgetVisuals},
 };
-use bevy_ui_core::tokens::{ABS_MAX_UI_TEXT_SCALE, ABS_MIN_UI_TEXT_SCALE};
 use bevy_ui_core::skin::{SelectionStyle, Skin, SkinMetrics};
+use bevy_ui_core::tokens::{ABS_MAX_UI_TEXT_SCALE, ABS_MIN_UI_TEXT_SCALE};
 use bevy_ui_core::tokens::{Rgb, Scheme, Tokens, type_scale};
 
 /// The font family name of the semi-bold face: a real weight, not a doubled pass of the regular one.
@@ -1042,9 +1042,7 @@ pub fn skin_accent_in(ctx: &egui::Context) -> Option<Rgb> {
 /// High contrast and glass themes. The kit's accent-coloured controls draw from this.
 pub fn skinned<'a>(ctx: &egui::Context, t: &'a Tokens) -> std::borrow::Cow<'a, Tokens> {
     match skin_accent_in(ctx) {
-        Some(a)
-            if t.theme != bevy_ui_core::tokens::Theme::HighContrast && !t.theme.is_glass() =>
-        {
+        Some(a) if t.theme != bevy_ui_core::tokens::Theme::HighContrast && !t.theme.is_glass() => {
             let mut s = t.clone();
             s.accent = a;
             s.on_accent = crate::button::ink_on(a);
@@ -2419,10 +2417,7 @@ mod tests {
             );
             let spec = crate::button::ring_spec_in(&ctx, egui::vec2(120.0, 30.0));
             assert_eq!((spec.w, spec.alpha), (2.0, 1.0));
-            assert_eq!(
-                skin_accent_in(&ctx),
-                Some(bevy_ui_core::skin::KDE_ACCENT)
-            );
+            assert_eq!(skin_accent_in(&ctx), Some(bevy_ui_core::skin::KDE_ACCENT));
         }
         // The text scale scales the pair's sizes.
         let ctx = egui::Context::default();

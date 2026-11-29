@@ -2,11 +2,11 @@
 //! their keyboard and pointer handling. Nothing opens a window: a bare `egui::Context` runs frames and the tests read the
 //! `AccessKit` tree update and the painted shapes back.
 
+use bevy_ui_core::tokens::{Theme, Tokens, contrast};
 use bevy_ui_kit::egui::{self, Event, Key, Modifiers, PointerButton, RawInput, accesskit};
 use bevy_ui_kit::pane::{Pane, PaneAction, PaneRole, RING_W};
 use bevy_ui_kit::split::{self, SplitDir, SplitOptions};
 use bevy_ui_kit::tabs::{self, TabItem, TabStrip, TabsOutput};
-use bevy_ui_core::tokens::{Theme, Tokens, contrast};
 
 const SCREEN: (f32, f32) = (800.0, 600.0);
 

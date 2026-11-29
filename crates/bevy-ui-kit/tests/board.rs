@@ -3,13 +3,13 @@
 //!
 //! Headless: an egui `Context` runs frames with AccessKit on and the test reads the shapes and the tree. Nothing opens a window.
 
+use bevy_ui_core::tokens::{Rgb, Theme, Tokens, contrast};
 use bevy_ui_kit::a11y::{self, NodeInfo, Tree};
 use bevy_ui_kit::board::board;
 use bevy_ui_kit::button::{MIN_TARGET, Motion};
 use bevy_ui_kit::diff;
 use bevy_ui_kit::egui::{self, Color32, Pos2, Rect, accesskit, epaint::Shape};
 use bevy_ui_kit::theme;
-use bevy_ui_core::tokens::{Rgb, Theme, Tokens, contrast};
 
 /// Two screens, then the same two widths tall enough to hold the whole board: a label outside the screen is not painted, so the
 /// short sizes alone never saw the code blocks, the diff and the lower half of the page.

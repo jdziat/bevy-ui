@@ -616,8 +616,7 @@ pub fn input_fill(t: &Tokens) -> Rgb {
         [t.card, t.panel_top, t.segment]
             .into_iter()
             .max_by(|a, b| {
-                bevy_ui_core::tokens::luminance(*a)
-                    .total_cmp(&bevy_ui_core::tokens::luminance(*b))
+                bevy_ui_core::tokens::luminance(*a).total_cmp(&bevy_ui_core::tokens::luminance(*b))
             })
             .unwrap_or(t.card)
     } else {
@@ -1960,8 +1959,7 @@ pub fn paint_badge(ui: &Ui, rect: Rect, badge: Badge, t: &Tokens) {
             );
         }
         Badge::Count(n) => {
-            let font =
-                crate::theme::semibold_px(ui.ctx(), bevy_ui_core::tokens::type_scale::MICRO);
+            let font = crate::theme::semibold_px(ui.ctx(), bevy_ui_core::tokens::type_scale::MICRO);
             let g = p.layout_no_wrap(n.to_string(), font, Color32::PLACEHOLDER);
             let h = (g.size().y + 2.0).max(14.0);
             let w = (g.size().x + 8.0).max(h).ceil();

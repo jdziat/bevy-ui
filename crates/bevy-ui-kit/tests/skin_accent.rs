@@ -2,11 +2,11 @@
 //! focus ring take the Fluent blue (Windows) or #1C71D8 (GNOME); macOS keeps the theme's accent; High contrast and the glass
 //! themes keep their own colours.
 
+use bevy_ui_core::skin::{Skin, skin_accent};
+use bevy_ui_core::tokens::{Rgb, Theme, Tokens, contrast};
 use bevy_ui_kit::button::{self, Button, Kind, Motion, State, ink_on};
 use bevy_ui_kit::egui::{self, Color32, Pos2, Rect, Shape};
 use bevy_ui_kit::{chip, theme, toggle};
-use bevy_ui_core::skin::{Skin, skin_accent};
-use bevy_ui_core::tokens::{Rgb, Theme, Tokens, contrast};
 
 fn flat_themes() -> Vec<Tokens> {
     Theme::all()

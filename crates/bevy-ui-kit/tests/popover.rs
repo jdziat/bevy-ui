@@ -2,13 +2,13 @@
 //! 390 px window, at ui scale 1.0 and 1.6, in every look. It lies inside the window, lines up with its anchor, has a surface, stays open
 //! for 30 frames, closes on an outside press and on Escape, and does not close on the press that opened it.
 
+use bevy_ui_core::skin::Skin;
+use bevy_ui_core::tokens::{Theme, Tokens};
 use bevy_ui_kit::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2};
 use bevy_ui_kit::menu::{Item, Menu, Outcome};
 use bevy_ui_kit::popover::{self, Align, Close, Popover, Record};
 use bevy_ui_kit::select::Select;
 use bevy_ui_kit::{button::Motion, motion, theme};
-use bevy_ui_core::skin::Skin;
-use bevy_ui_core::tokens::{Theme, Tokens};
 
 const WIDTHS: [f32; 2] = [1280.0, 390.0];
 const SCALES: [f32; 2] = [1.0, 1.6];

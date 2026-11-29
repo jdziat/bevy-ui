@@ -3,19 +3,17 @@
 
 use std::time::Instant;
 
-use bevy_ui_kit::button::Motion;
-use bevy_ui_kit::data_view::{
-    self, Action, DataView, EmptyState, Facet, LoadState, Output, Paging, ViewState,
-};
-use bevy_ui_kit::egui::{
-    self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, accesskit,
-};
-use bevy_ui_kit::table::{Cell, CellKind, Column, TableRow};
-use bevy_ui_kit::{motion, theme};
 use bevy_ui_core::datalist::{ColId, Row, Source, Value};
 use bevy_ui_core::skin::Skin;
 use bevy_ui_core::status::Status;
 use bevy_ui_core::tokens::{Theme, Tokens};
+use bevy_ui_kit::button::Motion;
+use bevy_ui_kit::data_view::{
+    self, Action, DataView, EmptyState, Facet, LoadState, Output, Paging, ViewState,
+};
+use bevy_ui_kit::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, accesskit};
+use bevy_ui_kit::table::{Cell, CellKind, Column, TableRow};
+use bevy_ui_kit::{motion, theme};
 
 const NOW: i64 = 1_795_878_000_000;
 
@@ -998,8 +996,8 @@ fn the_widget_publishes_a_table_with_headers_rows_and_cells() {
         bevy_ui_kit::a11y::describe_tree(&update.expect("an accesskit update"))
     };
     let tree = bevy_ui_kit::a11y::Tree { nodes };
-    let table = tree.one(accesskit::Role::Table, "Jobs");
-    assert!(table.size_of_set.is_none() || true);
+    // The table node exists and is named (`one` fails otherwise).
+    let _table = tree.one(accesskit::Role::Table, "Jobs");
     assert!(!tree.by_role(accesskit::Role::Row).is_empty(), "rows");
     assert!(!tree.by_role(accesskit::Role::Cell).is_empty(), "cells");
     let heads = tree.by_role(accesskit::Role::ColumnHeader);

@@ -1,14 +1,14 @@
 //! The skin reaches the controls (task P1): the corner radius of a button, field, combo, popup, segment and dialog comes from the
 //! skin by every theme, the three skins differ, non-glass themes stay flat, and a text button with no icon has its label centred.
 
+use bevy_ui_core::skin::Skin;
+use bevy_ui_core::tokens::{Theme, Tokens};
 use bevy_ui_kit::button::{self, BUTTON_PAD_X, Button, Kind, Motion, State};
 use bevy_ui_kit::egui::{self, Color32, Pos2, Rect, Shape};
 use bevy_ui_kit::field::TextField;
 use bevy_ui_kit::select::Select;
 use bevy_ui_kit::toggle::Segmented;
 use bevy_ui_kit::{menu, theme};
-use bevy_ui_core::skin::Skin;
-use bevy_ui_core::tokens::{Theme, Tokens};
 
 fn flatten<'a>(shapes: &'a [Shape], out: &mut Vec<&'a Shape>) {
     for s in shapes {

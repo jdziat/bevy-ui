@@ -1,11 +1,11 @@
 //! The skin detail and text scale pass (task P5): one text scale for every size the window draws, the Windows accent pill and field
 //! edge, and the chip that grows with its words. Everything renders headless on an egui `Context`.
 
+use bevy_ui_core::skin::{self, Skin};
+use bevy_ui_core::tokens::{Scheme, Theme, Tokens, type_scale};
 use bevy_ui_kit::egui::{self, Color32, Pos2, Rect, Shape};
 use bevy_ui_kit::field::{self, TextField};
 use bevy_ui_kit::{chip, list, theme};
-use bevy_ui_core::skin::{self, Skin};
-use bevy_ui_core::tokens::{Scheme, Theme, Tokens, type_scale};
 
 const SCALES: [f32; 5] = [0.8, 1.0, 1.3, 1.6, 3.0];
 

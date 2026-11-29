@@ -1537,7 +1537,7 @@ impl<'a> DataView<'a> {
             let mut m = i.modifiers;
             for e in &i.events {
                 if let Event::PointerButton { modifiers, .. } = e {
-                    m = m | *modifiers;
+                    m |= *modifiers;
                 }
             }
             m

@@ -196,9 +196,12 @@ pub fn controls(ui: &mut Ui, t: &Tokens, m: Motion) {
             note(ui, t, "Segmented");
             for s in [State::Rest, State::Hover, State::Focus, State::Disabled] {
                 let mut sel = 1usize;
-                Segmented::new("View", &["List", "Grid"])
-                    .state(s)
-                    .show(ui, t, &mut sel);
+                // A segmented control's id comes from its name, so each state of the same one needs its own scope.
+                ui.push_id(("board-seg", s), |ui| {
+                    Segmented::new("View", &["List", "Grid"])
+                        .state(s)
+                        .show(ui, t, &mut sel)
+                });
             }
             ui.end_row();
             note(ui, t, "Select");
@@ -264,9 +267,11 @@ pub fn controls_stacked(ui: &mut Ui, t: &Tokens, m: Motion, view: f32) {
                         .id_salt(("sf", s))
                         .show(ui, t);
                     let mut sel = 1usize;
-                    Segmented::new("View", &["List", "Grid"])
-                        .state(s)
-                        .show(ui, t, &mut sel);
+                    ui.push_id(("board-seg", s), |ui| {
+                        Segmented::new("View", &["List", "Grid"])
+                            .state(s)
+                            .show(ui, t, &mut sel)
+                    });
                 }
                 if matches!(s, State::Rest | State::Focus | State::Disabled) {
                     let mut text = if s == State::Focus {

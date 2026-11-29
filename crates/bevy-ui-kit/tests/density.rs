@@ -1,14 +1,14 @@
 //! Native density (U9 N1): the drawn control height comes from the skin, the hit rect stays at least 24 px and is centred on
 //! the drawn shape, at every skin and text scale.
 
+use bevy_ui_core::skin::Skin;
+use bevy_ui_core::tokens::{Theme, Tokens};
 use bevy_ui_kit::button::{self, Button, Kind, MIN_TARGET, Motion};
 use bevy_ui_kit::egui::{self, epaint::Shape};
 use bevy_ui_kit::field::TextField;
 use bevy_ui_kit::select::Select;
 use bevy_ui_kit::theme;
 use bevy_ui_kit::toggle::Segmented;
-use bevy_ui_core::skin::Skin;
-use bevy_ui_core::tokens::{Theme, Tokens};
 
 const SCALES: [f32; 7] = [0.8, 1.0, 1.25, 1.3, 1.6, 2.0, 3.0];
 

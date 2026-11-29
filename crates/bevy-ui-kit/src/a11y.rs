@@ -701,10 +701,7 @@ mod tests {
             egui::CentralPanel::default().show(ctx, |_| {});
         });
         let tree = Tree::from_update(&out.platform_output.accesskit_update.unwrap());
-        assert_eq!(
-            tree.root().and_then(|r| r.name.as_deref()),
-            Some("bevy-ui")
-        );
+        assert_eq!(tree.root().and_then(|r| r.name.as_deref()), Some("bevy-ui"));
     }
 
     #[test]

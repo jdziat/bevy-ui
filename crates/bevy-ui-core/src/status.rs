@@ -365,7 +365,12 @@ mod tests {
 
     #[test]
     fn activity_round_trips() {
-        for a in [Activity::Blocked, Activity::Done, Activity::Working, Activity::Idle] {
+        for a in [
+            Activity::Blocked,
+            Activity::Done,
+            Activity::Working,
+            Activity::Idle,
+        ] {
             assert_eq!(Activity::parse(a.as_str()), Some(a));
         }
     }

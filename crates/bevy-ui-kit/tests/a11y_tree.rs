@@ -3,6 +3,7 @@
 //!
 //! Nothing opens a window: `a11y::tree_of` runs egui on a bare `Context` with AccessKit on and reads the tree update.
 
+use bevy_ui_core::tokens::{Theme, Tokens};
 use bevy_ui_kit::a11y::{self, NodeInfo, Politeness, Tree};
 use bevy_ui_kit::button::{Button, Kind, Motion, State};
 use bevy_ui_kit::chip::{self, ChipKind};
@@ -22,7 +23,6 @@ use bevy_ui_kit::toast::{Spec, Toasts};
 use bevy_ui_kit::toggle::{Segmented, Toggle, ToggleKind};
 use bevy_ui_kit::tree::{TreeNode, TreeState, tree};
 use bevy_ui_kit::virtual_list::{RowInfo, VirtualOptions, virtual_list};
-use bevy_ui_core::tokens::{Theme, Tokens};
 
 use accesskit::{Role, Toggled};
 

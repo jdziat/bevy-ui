@@ -2,6 +2,8 @@
 //! Large 40, radius 4, a 40 x 20 switch with a 12 px knob, the 2 px plus 1 px focus ring, a 2 px accent line under a focused text
 //! box, no red outline, and every other pair untouched.
 
+use bevy_ui_core::skin::Skin;
+use bevy_ui_core::tokens::{Theme, Tokens, contrast};
 use bevy_ui_kit::button::{self, Button, ControlSize, Kind, Motion, State};
 use bevy_ui_kit::chip::{self, ChipKind};
 use bevy_ui_kit::egui::{self, Pos2, Rect};
@@ -9,8 +11,6 @@ use bevy_ui_kit::field::{self, TextField};
 use bevy_ui_kit::select::Select;
 use bevy_ui_kit::toggle::{self, Toggle};
 use bevy_ui_kit::{motion, theme};
-use bevy_ui_core::skin::Skin;
-use bevy_ui_core::tokens::{Theme, Tokens, contrast};
 
 const PAIR: [Theme; 2] = [Theme::Dark, Theme::Light];
 

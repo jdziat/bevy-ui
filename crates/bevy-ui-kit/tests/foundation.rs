@@ -4,10 +4,10 @@
 
 #![allow(dead_code)]
 
+use bevy_ui_core::tokens::{Rgb, Theme, Tokens, contrast};
 use bevy_ui_kit::a11y::{NodeInfo, Tree};
 use bevy_ui_kit::egui::{self, Color32, Pos2, Rect, accesskit, epaint::Shape};
 use bevy_ui_kit::theme;
-use bevy_ui_core::tokens::{Rgb, Theme, Tokens, contrast};
 
 pub struct Frame {
     pub shapes: Vec<Shape>,
@@ -233,10 +233,7 @@ fn the_code_surface_is_not_the_panel_or_the_terminal_and_the_board_seats_it_on_t
             }
             assert!(
                 contrast(
-                    bevy_ui_kit::highlight::color(
-                        bevy_ui_kit::highlight::TokenKind::Keyword,
-                        &t
-                    ),
+                    bevy_ui_kit::highlight::color(bevy_ui_kit::highlight::TokenKind::Keyword, &t),
                     t.ansi[13]
                 ) > 1.0
             );
@@ -328,8 +325,8 @@ fn a_chip_radius_is_r_control_held_to_half_its_height_and_is_tinted() {
 // the well, in every theme and for every kind, keeps the rendered ratio over the rig's 4.5:1.
 #[test]
 fn chip_text_keeps_a_contrast_margin_on_its_well_in_every_theme() {
-    use bevy_ui_kit::chip::{ChipKind, fill, ink};
     use bevy_ui_core::tokens::contrast;
+    use bevy_ui_kit::chip::{ChipKind, fill, ink};
     for t in all() {
         for k in ChipKind::ALL {
             let ratio = contrast(ink(&t, k), fill(&t, k));
@@ -435,9 +432,7 @@ fn an_icon_only_button_is_a_32_px_rounded_square_not_a_circle() {
             .nw;
         assert_eq!(
             corner as f32,
-            bevy_ui_core::skin::Skin::Windows
-                .metrics()
-                .control_radius,
+            bevy_ui_core::skin::Skin::Windows.metrics().control_radius,
             "{id}: radius from the skin"
         );
         assert!(
@@ -464,9 +459,7 @@ fn buttons_use_the_skin_radius_in_every_theme() {
             .expect("button rect");
         assert_eq!(
             r.corner_radius.nw as f32,
-            bevy_ui_core::skin::Skin::Windows
-                .metrics()
-                .control_radius,
+            bevy_ui_core::skin::Skin::Windows.metrics().control_radius,
             "{}",
             t.theme.id()
         );

@@ -739,8 +739,7 @@ mod tests {
 
     /// A directory that exists and holds no fonts.
     fn empty_dir() -> PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("bevy-ui-sysfonts-empty-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("bevy-ui-sysfonts-empty-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }

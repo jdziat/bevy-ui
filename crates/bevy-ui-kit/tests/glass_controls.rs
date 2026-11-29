@@ -1,6 +1,8 @@
 //! The controls of the macOS skin in a Liquid Glass theme (G1 U3, `docs/design/bevy/g1-macos-glass.md` section 6): the colour
 //! pairs read, nothing has an outline, the sizes and the ring are the spec's, and every other pair is untouched.
 
+use bevy_ui_core::skin::Skin;
+use bevy_ui_core::tokens::{Rgb, Scheme, Theme, Tokens, contrast};
 use bevy_ui_kit::button::{self, Button, Kind, Layer, Motion, State};
 use bevy_ui_kit::chip::{self, ChipKind};
 use bevy_ui_kit::egui::{self, Pos2, Rect, Shape};
@@ -9,8 +11,6 @@ use bevy_ui_kit::list;
 use bevy_ui_kit::select::Select;
 use bevy_ui_kit::toggle::{self, Segmented, Toggle};
 use bevy_ui_kit::{motion, theme};
-use bevy_ui_core::skin::Skin;
-use bevy_ui_core::tokens::{Rgb, Scheme, Theme, Tokens, contrast};
 
 const GLASS: [Theme; 2] = [Theme::LiquidGlassDark, Theme::LiquidGlassLight];
 

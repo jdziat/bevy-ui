@@ -1,13 +1,13 @@
 //! Text services (task K5): markdown that cannot run or load anything, the highlighter's contrast, the diff parser and the
 //! widgets' AccessKit nodes. Everything renders headless: an egui `Context` runs frames with no window and no GPU.
 
+use bevy_ui_core::tokens::{Theme, Tokens, contrast};
 use bevy_ui_kit::diff::{self, Change, DiffOptions, LineKind};
 use bevy_ui_kit::egui::{
     self, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, accesskit,
 };
 use bevy_ui_kit::highlight::{self, Lang, TokenKind};
 use bevy_ui_kit::markdown::{self, Block};
-use bevy_ui_core::tokens::{Theme, Tokens, contrast};
 
 fn all_tokens() -> Vec<Tokens> {
     Theme::all()

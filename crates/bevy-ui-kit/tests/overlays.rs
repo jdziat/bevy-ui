@@ -3,12 +3,12 @@
 
 use std::collections::HashMap;
 
+use bevy_ui_core::tokens::{Theme, Tokens};
 use bevy_ui_kit::dialog::{self, Action, Dialog};
 use bevy_ui_kit::egui::{self, Event, Id, Key, Modifiers, Pos2, Rect, accesskit};
 use bevy_ui_kit::menu::{self, Item, Menu};
 use bevy_ui_kit::sheet::{self, Sheet};
 use bevy_ui_kit::toast::{Spec, Toasts};
-use bevy_ui_core::tokens::{Theme, Tokens};
 
 /// A headless egui context with AccessKit on and a fake clock.
 struct Rig {

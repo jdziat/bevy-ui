@@ -32,6 +32,15 @@ pub const GAP: f32 = 12.0;
 pub const ABS_MIN_UI_TEXT_SCALE: f32 = 0.6;
 pub const ABS_MAX_UI_TEXT_SCALE: f32 = 3.0;
 
+/// `scale` held to the bounds above; a value that is not a number is 1.
+pub fn clamp_ui_text_scale(scale: f32) -> f32 {
+    if scale.is_finite() {
+        scale.clamp(ABS_MIN_UI_TEXT_SCALE, ABS_MAX_UI_TEXT_SCALE)
+    } else {
+        1.0
+    }
+}
+
 /// The largest glass blur radius a theme may ask for, in px.
 pub const MAX_GLASS_BLUR: u32 = 80;
 

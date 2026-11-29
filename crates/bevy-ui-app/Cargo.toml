@@ -1,0 +1,23 @@
+[package]
+name = "bevy-ui-app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The Bevy plugin: skin and theme resolution, OS following, user theme files with hot reload, native window chrome.
+[dependencies]
+bevy-ui-core = { path = "../bevy-ui-core" }
+bevy-ui-kit = { path = "../bevy-ui-kit" }
+bevy = "0.18"
+bevy_egui = { version = "0.39", features = ["accesskit"] }
+serde_json = "1"
+# Native file dialogs: the platform's own panels on macOS and Windows, the desktop portal (D-Bus, no GTK) on Linux.
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"], optional = true }
+# A one-thread runtime per open dialog: the Linux portal client needs one, and the async dialog API is the one every OS supports from
+# a worker thread (macOS panels are driven by the main thread's event loop).
+tokio = { version = "1", default-features = false, features = ["rt"], optional = true }
+
+[features]
+default = ["dialogs"]
+dialogs = ["dep:rfd", "dep:tokio"]

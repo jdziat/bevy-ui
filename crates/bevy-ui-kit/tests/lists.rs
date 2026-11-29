@@ -4,11 +4,11 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
+use bevy_ui_core::tokens::{Theme, Tokens};
 use bevy_ui_kit::egui::{self, Event, Key, Modifiers, accesskit};
 use bevy_ui_kit::list::{ListState, list};
 use bevy_ui_kit::tree::{TreeNode, TreeState, tree, visible_rows};
 use bevy_ui_kit::virtual_list::{RowInfo, VirtualOptions, scroll_to_index, virtual_list};
-use bevy_ui_core::tokens::{Theme, Tokens};
 
 const W: f32 = 300.0;
 const H: f32 = 200.0;
@@ -752,8 +752,8 @@ fn bench_ten_thousand_rows_under_four_ms() {
 
 // ---------------------------------------------------------------- selection marks (defect 4)
 
-use bevy_ui_kit::list::{row_marks, select_bar};
 use bevy_ui_core::tokens::contrast;
+use bevy_ui_kit::list::{row_marks, select_bar};
 
 /// Selected rows carry the fill and the accent bar and no outline; the outline is drawn only for focus (one 2 px accent ring) and,
 /// where a fill alone is not enough, in High Contrast (`selection_border`). Hover is a fill only, and differs from selected.
