@@ -7,7 +7,8 @@ def walk(n, depth=0):
     if depth > 8:
         return
     try:
-        role, name = n.get_role_name(), n.get_name()
+        # The role's stable identifier (`push-button`), not its display word: that varies between AT-SPI versions ("push button" or "button").
+        role, name = n.get_role().value_nick.replace("-", " "), n.get_name()
     except Exception:
         return
     if name:
