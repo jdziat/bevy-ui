@@ -23,10 +23,11 @@ done
 GTK_A11Y=atspi "$ROOT/target/debug/examples/hello" >"$LOG/app.log" 2>&1 &
 APP=$!
 # A slow runner can need longer than a workstation for the app to register on the bus: ask again until the app appears.
-for try in 1 2 3 4 5 6; do
+for try in 1 2 3 4 5 6 7 8 9 10; do
   sleep 6
   python3 -I "$ROOT/scripts/e2e/atspi_tree.py" >"$LOG/tree.txt" 2>"$LOG/tree.err"
-  grep -q '|Click me' "$LOG/tree.txt" && break
+  # Done when everything the checks look for is there: the app registers first and fills in its tree over the next frames.
+  [ "$(grep -cE '\|(Click me|Notifications|Close|Minimise|Maximise)$' "$LOG/tree.txt")" -ge 5 ] && break
 done
 cat "$LOG/tree.txt"
 { echo "--- atspi diagnostics (tries: $try)"; echo "env: DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"; echo "--- launcher.log"; tail -5 "$LOG/launcher.log"; echo "--- enable.log"; tail -4 "$LOG/enable.log"; echo "--- app.log"; grep -vE "WARN|INFO" "$LOG/app.log" | tail -4; echo "--- tree.err"; tail -5 "$LOG/tree.err"; echo "--- tree.txt lines: $(wc -l < "$LOG/tree.txt")"; } >&2
