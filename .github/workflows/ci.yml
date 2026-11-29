@@ -27,7 +27,7 @@ jobs:
           df -h /
       - name: Linux system libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libx11-dev libxkbcommon-x11-0
       # The pure crates first: they have no windowing dependency and fail fastest.
       - run: cargo test --locked -p bevy-ui-core
       - run: cargo test --locked -p bevy-ui-kit
@@ -50,7 +50,7 @@ jobs:
       - name: System libraries and a virtual display
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev \
+          sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libx11-dev \
             xvfb imagemagick python3-xlib mesa-vulkan-drivers
       - name: Run the examples with injected input and assert on what they draw and write
         run: scripts/e2e.sh

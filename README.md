@@ -53,6 +53,11 @@ fn ui(mut ui: UiContext) {
 - **An Appearance page** (`bevy_ui_app::appearance::panel`) that edits theme, style, text size, motion and accent, and saves them to
   `appearance.json`.
 
+## Linux runtime libraries
+
+On X11, winit loads `libxkbcommon-x11` at run time and the app panics at start without it (Debian and Ubuntu: `libxkbcommon-x11-0`;
+Fedora: `libxkbcommon-x11`). A Wayland-only session does not need it. This was found by CI: a bare runner lacks it.
+
 ## Try it
 
 ```sh

@@ -36,5 +36,6 @@ pub mod tabs;
 pub mod theme;
 pub mod toast;
 pub mod toggle;
+pub mod toolbar;
 pub mod tree;
 pub mod virtual_list;
