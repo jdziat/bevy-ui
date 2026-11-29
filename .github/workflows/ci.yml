@@ -51,7 +51,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libx11-dev \
-            xvfb x11-utils imagemagick python3-xlib mesa-vulkan-drivers dbus dbus-x11 at-spi2-core gir1.2-atspi-2.0 python3-gi
+            xvfb x11-utils imagemagick python3-xlib mesa-vulkan-drivers dbus dbus-x11 libglib2.0-bin at-spi2-core gir1.2-atspi-2.0 python3-gi
       - name: Run the examples with injected input and assert on what they draw and write
         run: scripts/e2e.sh
 
