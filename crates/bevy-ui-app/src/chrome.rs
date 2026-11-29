@@ -26,6 +26,9 @@ pub enum ChromeMode {
     Auto,
     Native,
     Custom,
+    /// A frameless window whose title bar is the app's own toolbar (`chrome::toolbar`): the toolbar drags the window, maximises it on a
+    /// double click, and has the skin's window controls drawn into it. The plugin draws no bar of its own, only the resize edges.
+    Unified,
     /// No title bar at all from this crate (a game, a kiosk, or an app that draws its own).
     None,
 }
@@ -339,6 +342,15 @@ pub fn draw(ctx: &egui::Context, bar: &Bar) -> DrawnBar {
             out.free = panel.inner.1;
             out
         }
+        ChromeMode::Unified => {
+            // The app's toolbar is the bar: only the resize edges here.
+            if !state.maximised
+                && let Some(a) = edges(ctx)
+            {
+                out.actions.push(a);
+            }
+            out
+        }
         ChromeMode::Custom => {
             let h = bar_height(m, text_scale);
             let panel = egui::TopBottomPanel::top(bar_id())
@@ -616,6 +628,95 @@ fn glyph(
     }
 }
 
+/// The room the skin's window controls take at the left and at the right of a bar: the macOS lights at the left, a caption group at the
+/// right elsewhere. A toolbar that is the title bar keeps this much clear.
+pub fn controls_room(m: &SkinMetrics, text_scale: f32) -> (f32, f32) {
+    let bar = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, bar_height(m, text_scale)));
+    let l = layout(bar, m, text_scale);
+    match m.titlebar_button_style {
+        TitlebarButtons::TrafficLights => (l.free.left() - bar.left(), 0.0),
+        _ => (0.0, bar.right() - l.free.right()),
+    }
+}
+
+/// Draw the skin's window controls into `bar` (the toolbar's rect) and say what was pressed.
+pub fn controls_in(
+    ui: &mut egui::Ui,
+    bar: Rect,
+    tokens: &Tokens,
+    m: &SkinMetrics,
+    text_scale: f32,
+    state: FrameState,
+) -> Vec<ChromeAction> {
+    let l = layout(bar, m, text_scale);
+    let mut actions = Vec::new();
+    for (control, rect) in l.controls {
+        if paint_control(ui, control, rect, m, tokens, state) {
+            actions.push(match control {
+                Control::Minimise => ChromeAction::Minimise,
+                Control::Maximise => ChromeAction::ToggleMaximise,
+                Control::Close => ChromeAction::Close,
+            });
+        }
+    }
+    actions
+}
+
+/// Draw `toolbar` as the window's title bar. What it does depends on the chrome mode:
+/// - `Unified`: the toolbar keeps room for the skin's window controls, draws them, drags the window by its empty parts and maximises on a
+///   double click;
+/// - `Native` on macOS: room is kept for the system's own traffic lights, and the empty parts still drag (the transparent title bar is
+///   under the content);
+/// - anything else: just the toolbar.
+///
+/// The style (capsules on macOS, flat elsewhere) follows the look. Returns what the toolbar reports (`pressed` and so on).
+pub fn toolbar(
+    ui: &mut egui::Ui,
+    look: &bevy_ui_core::look::Look,
+    window: &mut crate::WindowChrome,
+    motion: bevy_ui_kit::button::Motion,
+    toolbar: bevy_ui_kit::toolbar::Toolbar,
+) -> bevy_ui_kit::toolbar::Output {
+    let mode = window.mode.resolve();
+    let (left, right) = match mode {
+        ChromeMode::Unified => controls_room(&look.metrics, look.text_scale),
+        ChromeMode::Native if cfg!(target_os = "macos") => (bevy_ui_kit::toolbar::LIGHTS_W, 0.0),
+        _ => (0.0, 0.0),
+    };
+    let out = toolbar
+        .style(bevy_ui_kit::toolbar::Style::for_look(&look.tokens))
+        .reserve(left, right)
+        .show(ui, &look.tokens, motion);
+    if matches!(
+        mode,
+        ChromeMode::Unified | ChromeMode::Native | ChromeMode::Custom
+    ) {
+        if out.double_clicked {
+            window.request(ChromeAction::ToggleMaximise);
+        } else if out.drag_started {
+            window.request(ChromeAction::DragMove);
+        }
+    }
+    if mode == ChromeMode::Unified {
+        let state = FrameState {
+            maximised: window.maximised,
+            focused: window.focused,
+        };
+        let actions = controls_in(
+            ui,
+            out.bar,
+            &look.tokens,
+            &look.metrics,
+            look.text_scale,
+            state,
+        );
+        for a in actions {
+            window.request(a);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -708,6 +809,25 @@ mod tests {
         };
         assert_eq!(ChromeMode::Auto.resolve(), want);
         assert_eq!(ChromeMode::None.resolve(), ChromeMode::None);
+    }
+
+    #[test]
+    fn the_room_a_toolbar_keeps_is_the_lights_on_macos_and_the_caption_group_elsewhere() {
+        let (l, r) = controls_room(&Skin::MacOs.metrics(), 1.0);
+        assert!(l > 60.0 && l < 120.0 && r == 0.0, "{l} {r}");
+        let (l, r) = controls_room(&Skin::Windows.metrics(), 1.0);
+        assert!(
+            l == 0.0 && (130.0..=150.0).contains(&r),
+            "3 x 46 caption buttons: {l} {r}"
+        );
+        for skin in [Skin::Gnome, Skin::Kde] {
+            let (l, r) = controls_room(&skin.metrics(), 1.0);
+            assert!(l == 0.0 && r > 60.0 && r < 140.0, "{skin:?}: {l} {r}");
+        }
+        // The room grows with the text scale (the controls do).
+        let (_, r1) = controls_room(&Skin::Windows.metrics(), 1.0);
+        let (_, r2) = controls_room(&Skin::Windows.metrics(), 1.5);
+        assert!(r2 > r1, "{r1} {r2}");
     }
 
     #[test]

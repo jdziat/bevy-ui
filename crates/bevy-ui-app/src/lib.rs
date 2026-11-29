@@ -167,10 +167,20 @@ pub struct WindowChrome {
     pub mode: ChromeMode,
     pub title: Option<String>,
     pub maximised: bool,
+    /// The window has the keyboard focus (the title bar draws dimmer without it).
+    pub focused: bool,
     /// Where the app may put its own title bar widgets (the free part of the bar), from the last frame.
     pub free: egui::Rect,
     /// Actions waiting for the window system.
     actions: Vec<ChromeAction>,
+}
+
+impl WindowChrome {
+    /// Ask the window system for `action` (a drag, a minimise, a maximise, a close): the plugin applies it this frame. A toolbar that is the
+    /// title bar (`chrome::toolbar`) calls this; an app with its own close button can too.
+    pub fn request(&mut self, action: ChromeAction) {
+        self.actions.push(action);
+    }
 }
 
 impl Default for WindowChrome {
@@ -179,6 +189,7 @@ impl Default for WindowChrome {
             mode: ChromeMode::Auto,
             title: None,
             maximised: false,
+            focused: true,
             free: egui::Rect::NOTHING,
             actions: Vec::new(),
         }
@@ -279,7 +290,7 @@ pub fn window_plugin_for(title: &str, chrome: ChromeMode) -> WindowPlugin {
                 window_state::DEFAULT_SIZE.0 as u32,
                 window_state::DEFAULT_SIZE.1 as u32,
             ),
-            decorations: mode != ChromeMode::Custom,
+            decorations: !matches!(mode, ChromeMode::Custom | ChromeMode::Unified),
             transparent: false,
             // macOS: the content runs under a transparent title bar, the unified look of a native Mac app.
             fullsize_content_view: mode == ChromeMode::Native && cfg!(target_os = "macos"),
@@ -640,9 +651,10 @@ fn draw_chrome(
     let ctx = contexts.ctx_mut()?;
     let look = &current.look;
     let window = windows.single().ok();
+    chrome_state.focused = window.is_none_or(|w| w.focused);
     let state = chrome::FrameState {
         maximised: chrome_state.maximised,
-        focused: window.is_none_or(|w| w.focused),
+        focused: chrome_state.focused,
     };
     let title = chrome_state.title.clone();
     let drawn = chrome::draw(
@@ -709,7 +721,6 @@ fn remember_window(
     chrome: Res<WindowChrome>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     monitors: Query<&bevy::window::Monitor>,
-    mut redraw: MessageWriter<bevy::window::RequestRedraw>,
 ) {
     let Ok(mut w) = windows.single_mut() else {
         return;

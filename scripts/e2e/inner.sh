@@ -151,33 +151,48 @@ edge=$(region_rgb "$OUT/shell-0.png" 4x40+1+500)       # beside the sidebar, at 
 inside=$(region_rgb "$OUT/shell-0.png" 40x40+120+640)  # inside the sidebar panel (below its rows)
 set -- $edge; ground_r=$1; set -- $inside; panel_r=$1
 [ "$ground_r" -lt 24 ] && [ "$ground_r" -lt "$panel_r" ]; check "macOS shell: the ground is darker than the panels ($edge vs $inside)" $?
-tb=$(region_rgb "$OUT/shell-0.png" 12x24+742+48)       # the left edge of the action capsule
-bare=$(region_rgb "$OUT/shell-0.png" 90x24+400+48)     # bare toolbar between the pills
+tb=$(region_rgb "$OUT/shell-0.png" 12x24+742+10)       # the left edge of the action capsule
+bare=$(region_rgb "$OUT/shell-0.png" 90x24+400+10)     # bare toolbar between the pills
 [ "$tb" != "$bare" ]; check "macOS shell: the toolbar draws its capsule actions" $?
-before=$(region_rgb "$OUT/shell-0.png" 6x20+280+149)   # the first card's header (below the tab strip)
-python3 -I "$ROOT/scripts/e2e/click.py" 900,149 >/dev/null; sleep 1; shot "$OUT/shell-1.png"
-after=$(region_rgb "$OUT/shell-1.png" 6x20+280+149)
+before=$(region_rgb "$OUT/shell-0.png" 6x20+280+111)   # the first card's header (below the tab strip)
+python3 -I "$ROOT/scripts/e2e/click.py" 900,111 >/dev/null; sleep 1; shot "$OUT/shell-1.png"
+after=$(region_rgb "$OUT/shell-1.png" 6x20+280+111)
 [ "$before" != "$after" ]; check "macOS shell: clicking a card header moves the selection (first card unmarks)" $?
 # Sidebar: clicking another worktree row moves the selection (the row it leaves loses its tint, the one it enters gains it).
 # Rows (screen y): main 213, fix/cache-expiry 253 (selected at start), feature/retry-downloader 292.
-leave=$(region_rgb "$OUT/shell-1.png" 4x10+26+248)
-python3 -I "$ROOT/scripts/e2e/click.py" 140,292 >/dev/null; sleep 1; shot "$OUT/shell-2.png"
-leave_after=$(region_rgb "$OUT/shell-2.png" 4x10+26+248)
-enter_after=$(region_rgb "$OUT/shell-2.png" 4x10+26+288)
+leave=$(region_rgb "$OUT/shell-1.png" 4x10+26+210)
+python3 -I "$ROOT/scripts/e2e/click.py" 140,254 >/dev/null; sleep 1; shot "$OUT/shell-2.png"
+leave_after=$(region_rgb "$OUT/shell-2.png" 4x10+26+210)
+enter_after=$(region_rgb "$OUT/shell-2.png" 4x10+26+250)
 plain=$(region_rgb "$OUT/shell-2.png" 4x10+26+640)    # bare panel, below every row
 [ "$leave" != "$plain" ] && [ "$leave_after" = "$plain" ] && [ "$enter_after" != "$plain" ]; check "macOS shell: clicking a worktree row moves the selection (left row $leave -> $leave_after, plain $plain, entered $enter_after)" $?
 # The view switcher: the selected segment is the accent; clicking another moves it.
-seg_before=$(region_rgb "$OUT/shell-2.png" 6x6+57+106)
-python3 -I "$ROOT/scripts/e2e/click.py" 59,106 >/dev/null; sleep 1; shot "$OUT/shell-3.png"
-seg_after=$(region_rgb "$OUT/shell-3.png" 6x6+57+106)
+seg_before=$(region_rgb "$OUT/shell-2.png" 6x6+57+68)
+python3 -I "$ROOT/scripts/e2e/click.py" 59,68 >/dev/null; sleep 1; shot "$OUT/shell-3.png"
+seg_after=$(region_rgb "$OUT/shell-3.png" 6x6+57+68)
 [ "$seg_before" != "$seg_after" ]; check "macOS shell: clicking a switcher segment selects it" $?
 # Session tabs: clicking the second tab selects it (its title goes to the selected ink and an underline appears).
-tab_before=$(region_rgb "$OUT/shell-3.png" 150x3+500+120)
-python3 -I "$ROOT/scripts/e2e/click.py" 560,106 >/dev/null; sleep 1; shot "$OUT/shell-4.png"
-tab_after=$(region_rgb "$OUT/shell-4.png" 150x3+500+120)
+tab_before=$(region_rgb "$OUT/shell-3.png" 150x3+500+82)
+python3 -I "$ROOT/scripts/e2e/click.py" 560,68 >/dev/null; sleep 1; shot "$OUT/shell-4.png"
+tab_after=$(region_rgb "$OUT/shell-4.png" 150x3+500+82)
 [ "$tab_before" != "$tab_after" ]; check "macOS shell: clicking a session tab selects it" $?
 stop
 check "macOS shell ran without a panic" "$panics"
+
+# 7b2. The toolbar is the title bar (ChromeMode::Unified): the lights are drawn inside it, a double click on its bare part and a drag
+# from it do not break it, and the close light closes the window.
+rm -rf "$OUT/cfg-u"; mkdir -p "$OUT/cfg-u"
+BEVY_UI_CONFIG_DIR="$OUT/cfg-u" BEVY_UI_DESKTOP=macos "$EX/shell" > "$OUT/shell-u.log" 2>&1 & PID=$!
+sleep 11; shot "$OUT/shell-u0.png"
+light=$(region_rgb "$OUT/shell-u0.png" 6x6+16+19); ground=$(region_rgb "$OUT/shell-u0.png" 6x6+16+2)
+[ "$light" != "$ground" ]; check "unified toolbar: the close light is drawn inside it (light $light, ground $ground)" $?
+python3 -I "$ROOT/scripts/e2e/click.py" 450,22 450,22 >/dev/null; sleep 1
+python3 -I "$ROOT/scripts/e2e/drag.py" 450,22 500,60 >/dev/null; sleep 1; shot "$OUT/shell-u1.png"
+bar=$(region_rgb "$OUT/shell-u1.png" 90x20+400+12)
+kill -0 $PID 2>/dev/null; check "unified toolbar: a double click and a drag on its bare part leave it running" $?
+python3 -I "$ROOT/scripts/e2e/click.py" 19,22 >/dev/null; sleep 3
+if kill -0 $PID 2>/dev/null; then fail "unified toolbar: the close light closes the window"; else ok "unified toolbar: the close light closes the window"; fi
+stop
 
 # 7c. The command palette: opens with an initial query, shows a highlighted (accent) row, and its rows are filtered.
 rm -rf "$OUT/cfg-p"; mkdir -p "$OUT/cfg-p"

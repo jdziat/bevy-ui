@@ -32,8 +32,15 @@ struct State {
 
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins.set(bevy_ui_app::window_plugin("Shell")))
-        .add_plugins(BevyUiPlugin::new("shell").persist(true))
+        .add_plugins(DefaultPlugins.set(bevy_ui_app::window_plugin_for(
+            "Shell",
+            bevy_ui_app::ChromeMode::Unified,
+        )))
+        .add_plugins(
+            BevyUiPlugin::new("shell")
+                .chrome(bevy_ui_app::ChromeMode::Unified)
+                .persist(true),
+        )
         .insert_resource(State {
             view: 1,
             worktree: 2,
@@ -114,12 +121,15 @@ const BLUE: [u8; 3] = [0x3b, 0x82, 0xf6];
 const TEAL: [u8; 3] = [0x14, 0xb8, 0xa6];
 const AMBER: [u8; 3] = [0xf5, 0x9e, 0x0b];
 
-fn ui(mut ui: UiContext, mut st: ResMut<State>, mut layout: ResMut<UiLayout>) {
+fn ui(
+    mut ui: UiContext,
+    mut st: ResMut<State>,
+    mut layout: ResMut<UiLayout>,
+    mut window: ResMut<bevy_ui_app::WindowChrome>,
+) {
     let Some(cx) = ui.get() else { return };
     let (t, m) = (cx.tokens, cx.motion);
     let ctx = cx.ctx;
-    let mac = cfg!(target_os = "macos")
-        || std::env::var_os("BEVY_UI_DESKTOP").is_some_and(|v| v == "macos");
 
     // Cmd+K on macOS, Ctrl+K elsewhere (egui's COMMAND), opens the palette; it is also opened by the toolbar's status pill.
     if ctx.input_mut(|i| {
@@ -137,19 +147,23 @@ fn ui(mut ui: UiContext, mut st: ResMut<State>, mut layout: ResMut<UiLayout>) {
         .frame(egui::Frame::NONE.fill(surface::ground_color(t)))
         .exact_height(toolbar::HEIGHT)
         .show(ctx, |ui| {
-            let out = Toolbar::new("shell")
-                .lights_room(mac)
-                .leading(vec![Item::icon(Icon::Sidebar, "Toggle sidebar")])
-                .title("Claude Code", Some(Icon::Play))
-                .status("20:53 \u{2014} Open Command Palette")
-                .picker("Zed", [0xf9, 0x73, 0x16])
-                .trailing(vec![
-                    Item::action(Icon::Play, "Run"),
-                    Item::action(Icon::Terminal, "Build"),
-                    Item::action(Icon::Check, "Check"),
-                    Item::action(Icon::Bell, "Test"),
-                ])
-                .show(ui, t, m);
+            let out = bevy_ui_app::chrome::toolbar(
+                ui,
+                cx.look,
+                &mut window,
+                m,
+                Toolbar::new("shell")
+                    .leading(vec![Item::icon(Icon::Sidebar, "Toggle sidebar")])
+                    .title("Claude Code", Some(Icon::Play))
+                    .status("20:53 \u{2014} Open Command Palette")
+                    .picker("Zed", [0xf9, 0x73, 0x16])
+                    .trailing(vec![
+                        Item::action(Icon::Play, "Run"),
+                        Item::action(Icon::Terminal, "Build"),
+                        Item::action(Icon::Check, "Check"),
+                        Item::action(Icon::Bell, "Test"),
+                    ]),
+            );
             if out.pressed.as_deref() == Some("Toggle sidebar") {
                 layout.sidebar("main", 268.0).toggle();
             }

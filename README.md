@@ -47,6 +47,8 @@ fn ui(mut ui: UiContext) {
   See [docs/theming.md](docs/theming.md).
 - **Window chrome.** `ChromeMode::Auto` keeps the OS frame on macOS (a unified transparent title bar) and Windows, and draws the
   skin's own header bar on Linux, with drag, double click to maximise, resize edges and named controls for screen readers.
+  `ChromeMode::Unified` makes the app's own toolbar the title bar: `chrome::toolbar` keeps room for the skin's window controls, draws
+  them, drags the window by the toolbar's bare parts and maximises on a double click; items that do not fit fold into a "More actions" menu.
 - **Remembers the window** (size, position, maximised) and keeps it on a monitor that still exists.
 - **Native file dialogs** (feature `dialogs`, on by default): the platform's panels on macOS and Windows, the desktop portal on Linux.
   A missing portal is an error you can show, not a hang.
@@ -71,7 +73,7 @@ cargo run -p bevy-ui-app --example theme -- check mine.json         # check one
 
 ## Verified, and not
 
-`scripts/e2e.sh` runs the examples in a virtual X display with injected mouse input and asserts on what they draw and write. 40
+`scripts/e2e.sh` runs the examples in a virtual X display with injected mouse input and asserts on what they draw and write. 53
 checks, all passing on Linux, including on a real GitHub Linux runner:
 
 - every skin (GNOME, KDE, Windows, macOS) starts without a panic and draws its window controls;
