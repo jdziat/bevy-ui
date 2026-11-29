@@ -12,6 +12,10 @@ if [ -z "$VK_ICD_FILENAMES" ]; then
   export VK_ICD_FILENAMES
 fi
 FAILS=0
+# The e2e needs these on the PATH; say which is missing instead of failing three checks with an empty value.
+for tool in xwininfo import convert python3; do
+  command -v "$tool" >/dev/null || echo "MISSING TOOL: $tool (Debian and Ubuntu: x11-utils, imagemagick, python3-xlib)"
+done
 ok()   { echo "ok    $1"; }
 fail() { echo "FAIL  $1"; FAILS=$((FAILS+1)); }
 # Panics in a log, except accesskit_unix's own: it panics on its thread when a session bus exists but the AT-SPI bus socket does not
