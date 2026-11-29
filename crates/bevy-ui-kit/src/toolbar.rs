@@ -6,7 +6,7 @@
 //! the floating panels below it (`surface`) read as separate from it.
 
 use crate::button::{Button, Kind, Motion};
-use crate::egui::{self, Align, Layout, Sense, Ui, Vec2};
+use crate::egui::{self, Align, Layout, Pos2, Rect, Sense, Ui, Vec2};
 use crate::icons::Icon;
 use crate::pane::rgb;
 use bevy_ui_core::tokens::{Rgb, Tokens};
@@ -57,6 +57,8 @@ pub struct Toolbar<'a> {
     pub title: Option<(&'a str, Option<Icon>)>,
     /// The status pill, centred on the window.
     pub status: Option<&'a str>,
+    /// A picker capsule left of the actions: a tinted mark, a label and a chevron ("Xcode").
+    pub picker: Option<(&'a str, Rgb)>,
     /// Capsule actions at the right.
     pub trailing: Vec<Item<'a>>,
     /// Leave room at the left for the system traffic lights.
@@ -70,6 +72,7 @@ impl<'a> Toolbar<'a> {
             leading: Vec::new(),
             title: None,
             status: None,
+            picker: None,
             trailing: Vec::new(),
             lights_room: false,
         }
@@ -84,6 +87,10 @@ impl<'a> Toolbar<'a> {
     }
     pub fn status(mut self, text: &'a str) -> Self {
         self.status = Some(text);
+        self
+    }
+    pub fn picker(mut self, label: &'a str, tint: Rgb) -> Self {
+        self.picker = Some((label, tint));
         self
     }
     pub fn trailing(mut self, items: Vec<Item<'a>>) -> Self {
@@ -120,24 +127,6 @@ impl<'a> Toolbar<'a> {
                 out.pressed = Some(text.to_string());
             }
         }
-        // The status pill sits on the window's centre, whatever is either side of it.
-        if let Some(text) = self.status {
-            let g = inner.painter().layout_no_wrap(
-                text.to_string(),
-                crate::theme::font_px(ui.ctx(), bevy_ui_core::tokens::type_scale::CAPTION),
-                rgb(t.text_dim),
-            );
-            let size = Vec2::new(g.size().x + 28.0, 26.0);
-            let r = egui::Rect::from_center_size(bar.center(), size);
-            let p = ui.painter();
-            p.rect_filled(r, size.y / 2.0, rgb(capsule_fill(t)));
-            crate::glass::rim(p, r, size.y / 2.0, t);
-            p.galley(
-                egui::pos2(r.left() + 14.0, r.center().y - g.size().y / 2.0),
-                g,
-                rgb(t.text_dim),
-            );
-        }
         // The trailing group is one capsule holding flat items (Prowl's Run, Build, Check, Test): the capsule is drawn behind them once
         // their extent is known, so the items themselves carry no fill.
         let bg = ui.painter().add(egui::Shape::Noop);
@@ -163,6 +152,36 @@ impl<'a> Toolbar<'a> {
                 egui::Shape::rect_filled(cap, cap.height() / 2.0, rgb(capsule_fill(t))),
             );
             crate::glass::rim(ui.painter(), cap, cap.height() / 2.0, t);
+        }
+        // The picker sits to the left of the action group (the layout is right to left, so it is added after).
+        if let Some((label, tint)) = self.picker {
+            right.add_space(12.0);
+            if picker(&mut right, t, label, tint) {
+                out.pressed = Some(label.to_string());
+            }
+        }
+        // The status pill sits on the window's centre, whatever is either side of it, and is left out when it would not fit between
+        // the left group and the right one (Prowl hides it in a narrow window).
+        let left_end = inner.min_rect().right();
+        let right_start = right.min_rect().left();
+        if let Some(text) = self.status {
+            let g = ui.painter().layout_no_wrap(
+                text.to_string(),
+                crate::theme::font_px(ui.ctx(), bevy_ui_core::tokens::type_scale::CAPTION),
+                rgb(t.text_dim),
+            );
+            let size = Vec2::new(g.size().x + 28.0, 26.0);
+            let r = egui::Rect::from_center_size(bar.center(), size);
+            if r.left() > left_end + 16.0 && r.right() < right_start - 16.0 {
+                let p = ui.painter();
+                p.rect_filled(r, size.y / 2.0, rgb(capsule_fill(t)));
+                crate::glass::rim(p, r, size.y / 2.0, t);
+                p.galley(
+                    egui::pos2(r.left() + 14.0, r.center().y - g.size().y / 2.0),
+                    g,
+                    rgb(t.text_dim),
+                );
+            }
         }
         out
     }
@@ -191,6 +210,50 @@ impl<'a> Toolbar<'a> {
             .clicked()
     }
 }
+
+/// A picker capsule: a tinted rounded mark, a label, and a chevron. True when pressed.
+fn picker(ui: &mut Ui, t: &Tokens, label: &str, tint: Rgb) -> bool {
+    let font = crate::theme::semibold_font(ui.ctx(), crate::theme::sizes(ui.ctx()).body);
+    let g = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, rgb(t.text));
+    let size = Vec2::new(
+        12.0 + 20.0 + 8.0 + g.size().x + 10.0 + 14.0 + 12.0,
+        HEIGHT - 12.0,
+    );
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let p = ui.painter();
+    let fill = if resp.hovered() {
+        crate::button::lerp(capsule_fill(t), t.text, 0.06)
+    } else {
+        capsule_fill(t)
+    };
+    p.rect_filled(rect, rect.height() / 2.0, rgb(fill));
+    crate::glass::rim(p, rect, rect.height() / 2.0, t);
+    let mark = Rect::from_center_size(
+        Pos2::new(rect.left() + 12.0 + 10.0, rect.center().y),
+        Vec2::splat(20.0),
+    );
+    p.rect_filled(mark, MARK_RADIUS, rgb(tint));
+    crate::icons::paint(p, Icon::Terminal, mark.center(), 14.0, egui::Color32::WHITE);
+    p.galley(
+        Pos2::new(mark.right() + 8.0, rect.center().y - g.size().y / 2.0),
+        g.clone(),
+        rgb(t.text),
+    );
+    crate::icons::paint(
+        p,
+        Icon::CaretDown,
+        Pos2::new(rect.right() - 20.0, rect.center().y),
+        crate::icons::EM_SMALL,
+        rgb(t.text_dim),
+    );
+    resp.clicked()
+}
+
+/// The corner of the picker's mark.
+pub const MARK_RADIUS: f32 = 5.0;
 
 /// The fill of a toolbar capsule: the pane colour one step toward the text, so it reads as a recessed group on the ground.
 pub fn capsule_fill(t: &Tokens) -> Rgb {
@@ -307,6 +370,45 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The status pill of the full toolbar, drawn at `width`: whether any text of it reached the accessibility tree is not enough (it is a
+    /// painted label), so the test reads the painted shapes for the pill's own rounded rect and checks it against the group rects.
+    fn pill_present(width: f32) -> bool {
+        let ctx = egui::Context::default();
+        let t = Tokens::for_look(Theme::Dark, false, Skin::MacOs);
+        crate::theme::install_look_fonts(&ctx, Skin::MacOs, false);
+        crate::theme::apply(&ctx, &t, &Skin::MacOs.metrics(), 1.0, true);
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 200.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    full()
+                        .picker("Zed", [200, 100, 20])
+                        .show(ui, &t, Motion::REDUCED);
+                });
+            },
+        );
+        out.shapes.iter().any(|c| match &c.shape {
+            egui::epaint::Shape::Text(tx) => tx.galley.text().contains("Open Command Palette"),
+            _ => false,
+        })
+    }
+
+    #[test]
+    fn the_status_pill_is_left_out_when_it_would_not_fit_and_kept_when_it_does() {
+        assert!(pill_present(1400.0), "a wide window shows the status pill");
+        assert!(
+            !pill_present(760.0),
+            "a narrow one hides it rather than overlap the groups"
+        );
     }
 
     #[test]

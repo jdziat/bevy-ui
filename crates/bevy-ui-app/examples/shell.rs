@@ -10,6 +10,7 @@ use bevy_ui_app::kit::palette::{self, Entry, Palette};
 use bevy_ui_app::kit::pane::rgb;
 use bevy_ui_app::kit::sidebar::{self, Agent, Worktree};
 use bevy_ui_app::kit::surface;
+use bevy_ui_app::kit::tabs::{TabItem, TabStrip};
 use bevy_ui_app::kit::toolbar::{self, Item, Toolbar};
 use bevy_ui_app::{BevyUiPlugin, BevyUiSet, UiContext, UiPass, egui};
 
@@ -18,6 +19,7 @@ struct State {
     view: usize,
     worktree: usize,
     card: usize,
+    tab: u64,
     repos_open: bool,
     palette: bool,
     query: String,
@@ -32,8 +34,9 @@ fn main() {
             view: 1,
             worktree: 2,
             card: 0,
+            tab: 1,
             repos_open: true,
-            palette: std::env::var_os("SHELL_PALETTE").is_some(),
+            palette: std::env::var("SHELL_PALETTE").is_ok_and(|v| !v.is_empty()),
             query: std::env::var("SHELL_PALETTE").unwrap_or_default(),
             highlight: 0,
         })
@@ -73,6 +76,7 @@ fn ui(mut ui: UiContext, mut st: ResMut<State>) {
                 .leading(vec![Item::icon(Icon::Sidebar, "Toggle sidebar")])
                 .title("Claude Code", Some(Icon::Play))
                 .status("20:53 \u{2014} Open Command Palette")
+                .picker("Zed", [0xf9, 0x73, 0x16])
                 .trailing(vec![
                     Item::action(Icon::Play, "Run"),
                     Item::action(Icon::Terminal, "Build"),
@@ -186,6 +190,21 @@ fn ui(mut ui: UiContext, mut st: ResMut<State>) {
         });
 
     egui::CentralPanel::default().frame(surface::ground(t)).show(ctx, |ui| {
+        // The session tab strip across the top of the canvas.
+        let items = [
+            TabItem::new(1, "Action Required | Add per-token rate limit").with_mark(Icon::Terminal, "Codex"),
+            TabItem::new(2, "Trace chat request routing").with_mark(Icon::Terminal, "Claude Code").busy(),
+            TabItem::new(3, "Summarize remote folders docs").with_mark(Icon::Terminal, "Pi"),
+        ];
+        let strip = ui.scope(|ui| {
+            TabStrip::new("shell-tabs", "Sessions", &items, Some(st.tab))
+                .add_button("New session")
+                .show(ui, t)
+        });
+        if let Some(id) = strip.inner.selected {
+            st.tab = id;
+        }
+        ui.add_space(surface::GAP);
         let gap = surface::GAP;
         let full = ui.available_size();
         let w = (full.x - gap) / 2.0;

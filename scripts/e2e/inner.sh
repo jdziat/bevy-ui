@@ -133,10 +133,27 @@ set -- $edge; ground_r=$1; set -- $inside; panel_r=$1
 tb=$(region_rgb "$OUT/shell-0.png" 12x24+742+48)       # the left edge of the action capsule
 bare=$(region_rgb "$OUT/shell-0.png" 90x24+400+48)     # bare toolbar between the pills
 [ "$tb" != "$bare" ]; check "macOS shell: the toolbar draws its capsule actions" $?
-before=$(region_rgb "$OUT/shell-0.png" 6x20+280+103)   # the second card's header
-python3 -I "$ROOT/scripts/e2e/click.py" 900,103 >/dev/null; sleep 1; shot "$OUT/shell-1.png"
-after=$(region_rgb "$OUT/shell-1.png" 6x20+280+103)
+before=$(region_rgb "$OUT/shell-0.png" 6x20+280+149)   # the first card's header (below the tab strip)
+python3 -I "$ROOT/scripts/e2e/click.py" 900,149 >/dev/null; sleep 1; shot "$OUT/shell-1.png"
+after=$(region_rgb "$OUT/shell-1.png" 6x20+280+149)
 [ "$before" != "$after" ]; check "macOS shell: clicking a card header moves the selection (first card unmarks)" $?
+# Sidebar: clicking another worktree row moves the selection (the row it leaves loses its tint, the one it enters gains it).
+leave=$(region_rgb "$OUT/shell-1.png" 8x10+30+322)     # the selected worktree row's left padding
+python3 -I "$ROOT/scripts/e2e/click.py" 140,258 >/dev/null; sleep 1; shot "$OUT/shell-2.png"
+leave_after=$(region_rgb "$OUT/shell-2.png" 8x10+30+322)
+enter_after=$(region_rgb "$OUT/shell-2.png" 8x10+30+262)
+plain=$(region_rgb "$OUT/shell-2.png" 8x10+30+640)    # bare panel, below every row
+[ "$leave" != "$plain" ] && [ "$leave_after" = "$plain" ] && [ "$enter_after" != "$plain" ]; check "macOS shell: clicking a worktree row moves the selection (left row $leave -> $leave_after, plain $plain, entered $enter_after)" $?
+# The view switcher: the selected segment is the accent; clicking another moves it.
+seg_before=$(region_rgb "$OUT/shell-2.png" 6x6+57+106)
+python3 -I "$ROOT/scripts/e2e/click.py" 59,106 >/dev/null; sleep 1; shot "$OUT/shell-3.png"
+seg_after=$(region_rgb "$OUT/shell-3.png" 6x6+57+106)
+[ "$seg_before" != "$seg_after" ]; check "macOS shell: clicking a switcher segment selects it" $?
+# Session tabs: clicking the second tab selects it (its title goes to the selected ink and an underline appears).
+tab_before=$(region_rgb "$OUT/shell-3.png" 150x3+500+120)
+python3 -I "$ROOT/scripts/e2e/click.py" 560,106 >/dev/null; sleep 1; shot "$OUT/shell-4.png"
+tab_after=$(region_rgb "$OUT/shell-4.png" 150x3+500+120)
+[ "$tab_before" != "$tab_after" ]; check "macOS shell: clicking a session tab selects it" $?
 stop
 check "macOS shell ran without a panic" "$panics"
 
