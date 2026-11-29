@@ -1,0 +1,20 @@
+[package]
+name = "bevy-ui-kit"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The component kit: controls, lists, overlays, panes and text widgets drawn with egui from scene tokens. Every widget reads
+# `bevy_ui_core::tokens`, draws every state, and publishes its AccessKit node.
+[dependencies]
+bevy-ui-core = { path = "../bevy-ui-core" }
+bevy_egui = { version = "0.39", features = ["accesskit"] }
+# CommonMark parser only (no HTML rendering, no image loading). It adds no
+# new crate to the build. `default-features = false` drops the getopts CLI helper.
+pulldown-cmark = { version = "0.12", default-features = false }
+# System font scan for the theming font resolver (`sysfonts.rs`). MIT, pure Rust; fontdb 0.23.0 is already in Cargo.lock through
+# bevy's cosmic-text, so it adds no new crate. `default-features = false` plus `std` and `fs` drops memmap2: faces are read by path.
+fontdb = { version = "0.23", default-features = false, features = ["std", "fs"] }
+# Reads advances (the monospace measure) and proves a resolved face parses. Already in Cargo.lock through fontdb and egui.
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }

@@ -1,0 +1,68 @@
+# cargo-deny configuration (https://embarkstudios.github.io/cargo-deny/).
+#
+#   cargo deny check licenses bans sources     (offline; what CI should run)
+#   cargo deny check advisories                (needs the RustSec database from the network)
+#
+# The licence allow list is the set of licences actually present in Cargo.lock, minus none: every entry below has at least one
+# crate. THIRD_PARTY.md lists the direct dependencies and the bundled fonts.
+
+[graph]
+# The targets the app ships on. Crates only built for Windows or macOS are not checked against the Linux build.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unicode-3.0",
+    "CC0-1.0",
+    "Unlicense",
+    # Boost Software License: permissive (clipboard-win, error-code, ryu as an option).
+    "BSL-1.0",
+    # File-level copyleft: only changes to the MPL files themselves must be shared (colored, option-ext).
+    "MPL-2.0",
+    # The Mozilla CA bundle data in webpki-roots.
+    "CDLA-Permissive-2.0",
+    # Fonts compiled into egui (epaint_default_fonts).
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+
+# The workspace's own crates carry no licence field yet (`[workspace.package]` in the root Cargo.toml has none), so they have no
+# expression to check. They are ours, not third-party: skip them. When the lead adds `license = "..."` to `[workspace.package]`,
+# this block can go.
+private = { ignore = true }
+
+[bans]
+# Two majors of one crate is a build-size cost, not a defect: report it, never fail on it.
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+
+[advisories]
+version = 2
+# The RustSec database is fetched from GitHub on a run that has the network.
+db-urls = ["https://github.com/rustsec/advisory-db"]
+yanked = "warn"
+ignore = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
