@@ -111,6 +111,16 @@ sleep 11; shot "$OUT/dlg-0.png"; python3 -I "$ROOT/scripts/e2e/click.py" 296,70 
 before=$(region_rgb "$OUT/dlg-0.png" 460x70+620+640); after=$(region_rgb "$OUT/dlg-1.png" 460x70+620+640)
 [ "$before" != "$after" ]; check "Open without a D-Bus session shows an error toast" $?
 
+# 8. The screen reader bridge: a real AT-SPI client (what Orca uses) reads the app's tree and finds named, role-correct controls.
+tree=$(dbus-run-session -- "$ROOT/scripts/e2e/atspi.sh" 2>/dev/null)
+if [ "$tree" = "SKIP" ] || ! command -v dbus-run-session >/dev/null; then
+  echo "skip  screen reader tree (no at-spi-bus-launcher or dbus-run-session)"
+else
+  for want in "push button|Click me" "toggle button|Notifications" "push button|Close" "push button|Minimise" "push button|Maximise"; do
+    echo "$tree" | grep -qxF "$want"; check "AT-SPI exposes \"$want\"" $?
+  done
+fi
+
 echo
 echo "e2e: $FAILS failed"
 exit $FAILS
