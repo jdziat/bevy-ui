@@ -11,6 +11,7 @@ use bevy_ui_app::kit::field::TextField;
 use bevy_ui_app::kit::list::{ListState, list};
 use bevy_ui_app::kit::pane::rgb;
 use bevy_ui_app::kit::split::{self, SplitDir, SplitOptions};
+use bevy_ui_app::kit::surface;
 use bevy_ui_app::kit::toast::{Spec, Toasts};
 use bevy_ui_app::kit::virtual_list::RowInfo;
 use bevy_ui_app::{BevyUiPlugin, BevyUiSet, UiContext, UiPass, egui};
@@ -100,9 +101,10 @@ fn ui(mut ui: UiContext, mut notes: ResMut<Notes>) {
 
     egui::TopBottomPanel::top("notes-toolbar")
         .frame(
+            // On the ground, like the rest of the window; the panels below float on it.
             egui::Frame::NONE
-                .fill(rgb(t.panel_top))
-                .inner_margin(egui::Margin::symmetric(12, 8)),
+                .fill(surface::ground_color(t))
+                .inner_margin(egui::Margin::symmetric(12, 6)),
         )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -161,7 +163,7 @@ fn ui(mut ui: UiContext, mut notes: ResMut<Notes>) {
         });
 
     egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(rgb(t.app_bg)))
+        .frame(surface::ground(t))
         .show(ctx, |ui| {
             // Both sides of the split read and change the notes: share them for the length of the split.
             let Notes {
@@ -184,54 +186,59 @@ fn ui(mut ui: UiContext, mut notes: ResMut<Notes>) {
                     let mut guard = cell.borrow_mut();
                     let (items, state) = &mut *guard;
                     let titles: Vec<String> = items.iter().map(|n| n.title.clone()).collect();
-                    list(
-                        ui,
-                        "notes-list",
-                        t,
-                        state,
-                        "Notes",
-                        titles.len(),
-                        bevy_ui_app::kit::theme::text_height(ui.ctx(), 32.0),
-                        |i| RowInfo::new(titles[i].clone()),
-                        |ui, rc| {
-                            ui.painter().text(
-                                egui::pos2(rc.rect.left() + 12.0, rc.rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                &titles[rc.index],
-                                bevy_ui_app::kit::theme::font_px(
-                                    ui.ctx(),
-                                    bevy_ui_app::core::tokens::type_scale::BODY,
-                                ),
-                                rgb(t.text),
-                            );
-                        },
-                    );
+                    surface::region(ui, t, 10.0, |ui| {
+                        list(
+                            ui,
+                            "notes-list",
+                            t,
+                            state,
+                            "Notes",
+                            titles.len(),
+                            bevy_ui_app::kit::theme::text_height(ui.ctx(), 32.0),
+                            |i| RowInfo::new(titles[i].clone()),
+                            |ui, rc| {
+                                ui.painter().text(
+                                    egui::pos2(rc.rect.left() + 12.0, rc.rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    &titles[rc.index],
+                                    bevy_ui_app::kit::theme::font_px(
+                                        ui.ctx(),
+                                        bevy_ui_app::core::tokens::type_scale::BODY,
+                                    ),
+                                    rgb(t.text),
+                                );
+                            },
+                        );
+                    });
                 },
                 |ui| {
                     let mut guard = cell.borrow_mut();
                     let (items, state) = &mut *guard;
                     let selected = state.selected;
-                    egui::Frame::NONE.inner_margin(16).show(ui, |ui| {
-                        match selected.and_then(|i| items.get_mut(i)) {
-                            Some(note) => {
-                                TextField::new(&mut note.title, "Title")
-                                    .width(ui.available_width().min(480.0))
-                                    .id_salt("note-title")
-                                    .show(ui, t);
-                                ui.add_space(12.0);
-                                let room = ui.available_size();
-                                ui.add_sized(
-                                    egui::vec2((room.x - 1.0).max(120.0), room.y.max(120.0)),
-                                    egui::TextEdit::multiline(&mut note.body)
-                                        .hint_text("Write something"),
-                                );
+                    surface::region(ui, t, 10.0, |ui| {
+                        egui::Frame::NONE.inner_margin(16).show(ui, |ui| {
+                            match selected.and_then(|i| items.get_mut(i)) {
+                                Some(note) => {
+                                    TextField::new(&mut note.title, "Title")
+                                        .width(ui.available_width().min(480.0))
+                                        .id_salt("note-title")
+                                        .show(ui, t);
+                                    ui.add_space(12.0);
+                                    let room = ui.available_size();
+                                    ui.add_sized(
+                                        egui::vec2((room.x - 1.0).max(120.0), room.y.max(120.0)),
+                                        egui::TextEdit::multiline(&mut note.body)
+                                            .hint_text("Write something"),
+                                    );
+                                }
+                                None => {
+                                    ui.label(
+                                        egui::RichText::new("No note selected")
+                                            .color(rgb(t.text_dim)),
+                                    );
+                                }
                             }
-                            None => {
-                                ui.label(
-                                    egui::RichText::new("No note selected").color(rgb(t.text_dim)),
-                                );
-                            }
-                        }
+                        });
                     });
                 },
             );

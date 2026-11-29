@@ -29,6 +29,7 @@ pub mod scroll;
 pub mod select;
 pub mod sheet;
 pub mod split;
+pub mod surface;
 pub mod sysfonts;
 pub mod table;
 pub mod tabs;
