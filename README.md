@@ -65,14 +65,26 @@ cargo run -p bevy-ui-app --example theme -- check mine.json         # check one
 
 ## Verified, and not
 
-Tested here on Linux (GNOME on Wayland and X11): 882 tests, and the examples run under a virtual display with injected mouse
-input (a click adds a note; a delete, its confirm dialog and its Undo toast work). The GNOME, KDE, Windows and macOS skins were
-rendered and compared from a Linux machine by forcing the skin.
+`scripts/e2e.sh` runs the examples in a virtual X display with injected mouse input and asserts on what they draw and write. 19
+checks, all passing on Linux:
+
+- every skin (GNOME, KDE, Windows, macOS) starts without a panic and draws its window controls;
+- a saved light choice draws a light page; a user theme's accent reaches the Primary button, and an edit to the file changes it
+  while the app runs;
+- the window's size and position are written after a move and restored on relaunch; a position on a monitor that is gone opens on
+  screen;
+- the notes app: New note adds a row, Delete asks and shows an Undo toast, Undo clears it;
+- Open without a D-Bus session shows an error toast instead of hanging.
+
+The checks were tried against deliberate breakage (title bar not drawn, position not restored) and fail when they should. There are
+also 882 unit and integration tests. The window manager's move is emulated by sending the synthetic `ConfigureNotify` a real one
+sends, since the virtual display has no window manager.
 
 **Not run on real macOS or Windows hardware.** The Windows build type-checks (`x86_64-pc-windows-gnu`); macOS does not type-check
-from Linux because Bevy's `blake3` needs an Apple C toolchain. The CI workflow builds and tests on all three OSes, and that is the
-check to trust. The OS reads for dark mode, accent and contrast on macOS and Windows parse the commands' output (tested against
-sample output) but have not been run against the real commands.
+from Linux because Bevy's `blake3` needs an Apple C toolchain. CI builds and tests on all three OSes and runs the e2e suite on Linux;
+that is the check to trust for macOS and Windows. The OS reads for dark mode, accent and contrast on macOS and Windows parse the
+commands' output (tested against sample output) but have not been run against the real commands. Native file dialogs were only
+exercised on their failure path (no session bus), not with a real picker.
 
 Known gaps: the macOS menu bar is not wired (egui menus are drawn in the window), and a window maximised by the OS rather than by the
 app's own button is not remembered as maximised.

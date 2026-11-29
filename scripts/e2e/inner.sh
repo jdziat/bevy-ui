@@ -1,0 +1,106 @@
+#!/bin/sh
+# Runs inside a virtual X display (see ../e2e.sh). Each check prints "ok" or "FAIL" with a reason; the exit code is the failure count.
+# Needs: a built target/debug/examples/{hello,gallery,notes,theme}, python3-xlib, imagemagick.
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+EX="$ROOT/target/debug/examples"
+OUT="${E2E_OUT:-/tmp/bevy-ui-e2e}"
+mkdir -p "$OUT"
+export WAYLAND_DISPLAY=
+export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}"
+FAILS=0
+ok()   { echo "ok    $1"; }
+fail() { echo "FAIL  $1"; FAILS=$((FAILS+1)); }
+check() { if [ "$2" = "0" ]; then ok "$1"; else fail "$1"; fi; }
+
+# The mean colour of a region of a PNG, as "r g b" (0-255).
+region_rgb() { convert "$1" -crop "$2" +repage -resize 1x1\! -format "%[fx:int(255*r)] %[fx:int(255*g)] %[fx:int(255*b)]" info: ; }
+launch() { # name cfgdir desktop
+  rm -rf "$2"; mkdir -p "$2"
+  BEVY_UI_CONFIG_DIR="$2" BEVY_UI_DESKTOP="$3" "$EX/$1" > "$OUT/$1.log" 2>&1 &
+  PID=$!
+}
+stop() { kill $PID 2>/dev/null; wait $PID 2>/dev/null; }
+shot() { import -window root "$1"; }
+
+# 1. Every skin starts, draws, and puts its window controls where the skin says.
+for skin in gnome windows kde macos; do
+  launch hello "$OUT/cfg-$skin" $skin; sleep 11; shot "$OUT/hello-$skin.png"
+  panics=$(grep -c panicked "$OUT/hello.log"); stop
+  check "hello starts on the $skin skin without a panic" "$panics"
+  case $skin in
+    macos) c=$(region_rgb "$OUT/hello-$skin.png" 10x10+14+14) ;;     # the first traffic light, left
+    *)     c=$(region_rgb "$OUT/hello-$skin.png" 140x30+960+0) ;;   # window controls, right (the window is 1100 wide)
+  esac
+  bar=$(region_rgb "$OUT/hello-$skin.png" 200x8+400+2)
+  [ "$bar" != "0 0 0" ]; check "the $skin window is on screen (its title bar is not the empty display)" $?
+  [ "$c" != "$bar" ]; check "the $skin window controls are drawn (their strip differs from the bare bar)" $?
+done
+
+# 2. Dark and light: the same app takes the OS preference (forced through a theme file here; the OS read itself is unit tested).
+rm -rf "$OUT/cfg-t"; mkdir -p "$OUT/cfg-t/hello"
+echo '{"theme":"light","follow_os_accent":false}' > "$OUT/cfg-t/hello/appearance.json"
+# hello does not persist; use the gallery, which does, so the saved choice is read at start
+rm -rf "$OUT/cfg-l"; mkdir -p "$OUT/cfg-l/bevy-ui-gallery"
+echo '{"theme":"light","follow_os_accent":false}' > "$OUT/cfg-l/bevy-ui-gallery/appearance.json"
+BEVY_UI_CONFIG_DIR="$OUT/cfg-l" BEVY_UI_DESKTOP=gnome "$EX/gallery" > "$OUT/gallery.log" 2>&1 & PID=$!
+sleep 11; shot "$OUT/gallery-light.png"; stop
+set -- $(region_rgb "$OUT/gallery-light.png" 300x200+500+300)
+[ "$1" -gt 200 ]; check "a saved light choice draws a light page (mean red $1)" $?
+
+# 3. A user theme loads, and an edit shows while the app runs (hot reload).
+rm -rf "$OUT/cfg-h"; mkdir -p "$OUT/cfg-h/bevy-ui-gallery/themes"
+echo '{"theme":"user:t","follow_os_accent":false}' > "$OUT/cfg-h/bevy-ui-gallery/appearance.json"
+echo '{"format":1,"id":"t","extends":"dark","colors":{"accent":"#e8553d"}}' > "$OUT/cfg-h/bevy-ui-gallery/themes/t.json"
+BEVY_UI_CONFIG_DIR="$OUT/cfg-h" BEVY_UI_DESKTOP=gnome "$EX/gallery" > "$OUT/gallery.log" 2>&1 & PID=$!
+sleep 11; shot "$OUT/hot-1.png"
+echo '{"format":1,"id":"t","extends":"dark","colors":{"accent":"#2fbf71"}}' > "$OUT/cfg-h/bevy-ui-gallery/themes/t.json"
+sleep 5; shot "$OUT/hot-2.png"; stop
+a=$(region_rgb "$OUT/hot-1.png" 60x20+110+205); b=$(region_rgb "$OUT/hot-2.png" 60x20+110+205)
+set -- $a; [ "$1" -gt "$2" ] && [ "$1" -gt "$3" ]; check "the user theme's coral accent is on the Primary button ($a)" $?
+set -- $b; [ "$2" -gt "$1" ] && [ "$2" -gt "$3" ]; check "after an edit the same button is green without a restart ($b)" $?
+
+# 4. The window is remembered: a move and resize are saved, and a relaunch opens there.
+rm -rf "$OUT/cfg-w"; mkdir -p "$OUT/cfg-w/bevy-ui-gallery"
+BEVY_UI_CONFIG_DIR="$OUT/cfg-w" "$EX/gallery" > "$OUT/gallery.log" 2>&1 & PID=$!
+sleep 10; python3 -I "$ROOT/scripts/e2e/wm_move.py" Gallery 210 130 900 610 >/dev/null; sleep 4; stop
+W="$OUT/cfg-w/bevy-ui-gallery/window.json"
+grep -q '"x": 210' "$W" && grep -q '"y": 130' "$W" && grep -q '"width": 900' "$W"; check "a move and resize are written to window.json" $?
+BEVY_UI_CONFIG_DIR="$OUT/cfg-w" "$EX/gallery" > "$OUT/gallery.log" 2>&1 & PID=$!
+sleep 10; geo=$(xwininfo -root -tree 2>/dev/null | grep '"Gallery"' | grep -o '[0-9]*x[0-9]*+[0-9]*+[0-9]*' | head -1); stop
+[ "$geo" = "900x610+210+130" ]; check "a relaunch opens the window where it was left ($geo)" $?
+
+# 5. A window saved on a monitor that is gone opens on screen.
+rm -rf "$OUT/cfg-m"; mkdir -p "$OUT/cfg-m/bevy-ui-gallery"
+echo '{"version":1,"width":800.0,"height":500.0,"x":9000,"y":6000,"maximised":false}' > "$OUT/cfg-m/bevy-ui-gallery/window.json"
+BEVY_UI_CONFIG_DIR="$OUT/cfg-m" "$EX/gallery" > "$OUT/gallery.log" 2>&1 & PID=$!
+sleep 10; geo=$(xwininfo -root -tree 2>/dev/null | grep '"Gallery"' | grep -o '[0-9]*x[0-9]*+[0-9]*+[0-9]*' | head -1); stop
+x=${geo#*x*+}; x=${x%%+*}
+[ -n "$x" ] && [ "$x" -lt 1200 ]; check "a position on an unplugged monitor is brought on screen ($geo)" $?
+
+# 6. A real app flow: add a note, delete it, undo it.
+rm -rf "$OUT/cfg-n"; mkdir -p "$OUT/cfg-n"
+BEVY_UI_CONFIG_DIR="$OUT/cfg-n" BEVY_UI_DESKTOP=gnome "$EX/notes" > "$OUT/notes.log" 2>&1 & PID=$!
+sleep 11; shot "$OUT/notes-0.png"
+python3 -I "$ROOT/scripts/e2e/click.py" 90,75 >/dev/null; shot "$OUT/notes-1.png"
+# the third row of the list (y about 177) is only highlighted once the note exists
+before=$(region_rgb "$OUT/notes-0.png" 300x28+0+163); after=$(region_rgb "$OUT/notes-1.png" 300x28+0+163)
+[ "$before" != "$after" ]; check "New note adds a third row to the list" $?
+python3 -I "$ROOT/scripts/e2e/click.py" 210,75 714,395 >/dev/null; sleep 1; shot "$OUT/notes-2.png"
+toast=$(region_rgb "$OUT/notes-2.png" 200x40+900+660); plain=$(region_rgb "$OUT/notes-0.png" 200x40+900+660)
+[ "$toast" != "$plain" ]; check "Delete, confirm: the Undo toast appears" $?
+python3 -I "$ROOT/scripts/e2e/click.py" 948,677 >/dev/null; sleep 1; shot "$OUT/notes-3.png"
+gone=$(region_rgb "$OUT/notes-3.png" 200x40+900+660)
+[ "$gone" = "$plain" ]; check "Undo clears the toast" $?
+panics=$(grep -c panicked "$OUT/notes.log"); stop
+check "the notes flow ran without a panic" "$panics"
+
+# 7. Dialogs fail loudly, never hang: no session bus is an error toast.
+rm -rf "$OUT/cfg-d"; mkdir -p "$OUT/cfg-d"
+env -u DBUS_SESSION_BUS_ADDRESS -u XDG_RUNTIME_DIR BEVY_UI_CONFIG_DIR="$OUT/cfg-d" BEVY_UI_DESKTOP=gnome "$EX/notes" > "$OUT/notes.log" 2>&1 & PID=$!
+sleep 11; shot "$OUT/dlg-0.png"; python3 -I "$ROOT/scripts/e2e/click.py" 296,70 >/dev/null; sleep 1.5; shot "$OUT/dlg-1.png"; stop
+before=$(region_rgb "$OUT/dlg-0.png" 460x70+620+640); after=$(region_rgb "$OUT/dlg-1.png" 460x70+620+640)
+[ "$before" != "$after" ]; check "Open without a D-Bus session shows an error toast" $?
+
+echo
+echo "e2e: $FAILS failed"
+exit $FAILS

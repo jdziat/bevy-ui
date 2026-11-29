@@ -30,6 +30,21 @@ jobs:
       - name: Examples build
         run: cargo build --locked -p bevy-ui-app --examples
 
+  e2e:
+    name: e2e (linux, virtual display)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: System libraries and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev \
+            xvfb imagemagick python3-xlib mesa-vulkan-drivers
+      - name: Run the examples with injected input and assert on what they draw and write
+        run: scripts/e2e.sh
+
   lint:
     runs-on: ubuntu-latest
     steps:
