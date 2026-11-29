@@ -27,4 +27,22 @@ for app in hello shell gallery; do
   [ "$size" -gt 60000 ]; check "$app drew something (screen capture $size bytes)" $?
   n=$(grep -c panicked "$OUT/$app.log"); [ "$n" = 0 ]; check "$app ran without a panic" $?
 done
+# 3. Real input: the shell (a frameless Unified window) opens at a seeded position; a click on its toolbar's sidebar button collapses
+# the sidebar, which the app saves to layout.json. cliclick posts real mouse events (needs the runner's accessibility permission).
+if command -v cliclick >/dev/null 2>&1 || brew install cliclick >/dev/null 2>&1; then
+  C="$OUT/cfg-click"; rm -rf "$C"; mkdir -p "$C/shell"
+  echo '{"version":1,"width":1100.0,"height":720.0,"x":100,"y":100,"maximised":false}' > "$C/shell/window.json"
+  BEVY_UI_CONFIG_DIR="$C" "$EX/shell" > "$OUT/shell-click.log" 2>&1 & PID=$!
+  sleep 20
+  # The toolbar's first button sits right of the traffic lights: window x + 78 + 12 + 17, y + 22 (points; try the point and the pixel reading).
+  for pos in "195,122" "295,222"; do
+    cliclick c:"$pos" 2>>"$OUT/cliclick.err"; sleep 4
+    grep -q '"collapsed": true' "$C/shell/layout.json" 2>/dev/null && break
+  done
+  grep -q '"collapsed": true' "$C/shell/layout.json" 2>/dev/null; check "a real click on the toolbar button collapses the sidebar (saved: $(cat "$C/shell/layout.json" 2>/dev/null | tr -d ' \n'))" $?
+  screencapture -x "$OUT/shell-after-click.png"
+  kill $PID 2>/dev/null; wait $PID 2>/dev/null
+else
+  fail "cliclick could not be installed"
+fi
 exit $FAILS
