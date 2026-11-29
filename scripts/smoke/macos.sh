@@ -39,8 +39,8 @@ xy=$(python3 "$ROOT/scripts/smoke/find_red.py" "$OUT/shell-click.png")
 echo "red light at: $xy"
 if [ "$xy" != "none" ]; then
   lx=${xy% *}; ly=${xy#* }
-  # The toolbar's first button's centre sits about 118 px right of and 3 px below the red light.
-  bx=$((lx + 118)); by=$((ly + 3))
+  # The toolbar's first button's centre sits about 98 px right of and 3 px below the red light (measured on the runner).
+  bx=$((lx + 98)); by=$((ly + 3))
   echo "clicking the toolbar button at $bx,$by"
   swift "$ROOT/scripts/smoke/click.swift" "$bx" "$by" >> "$OUT/click-swift.txt" 2>&1
   sleep 5
