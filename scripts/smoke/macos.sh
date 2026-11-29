@@ -33,7 +33,7 @@ C="$OUT/cfg-click"; rm -rf "$C"; mkdir -p "$C/shell"
 echo '{"version":1,"width":1100.0,"height":720.0,"x":100,"y":100,"maximised":false}' > "$C/shell/window.json"
 BEVY_UI_CONFIG_DIR="$C" "$EX/shell" > "$OUT/shell-click.log" 2>&1 & PID=$!
 sleep 20
-python3 -m pip install --quiet --user pillow 2>>"$OUT/pip.err"
+python3 -m pip install --quiet --user --break-system-packages pillow 2>>"$OUT/pip.err"
 screencapture -x "$OUT/shell-click.png"
 xy=$(python3 "$ROOT/scripts/smoke/find_red.py" "$OUT/shell-click.png")
 echo "red light at: $xy"
