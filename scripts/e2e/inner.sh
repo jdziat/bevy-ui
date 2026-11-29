@@ -95,13 +95,13 @@ BEVY_UI_CONFIG_DIR="$OUT/cfg-z" BEVY_UI_DESKTOP=gnome "$EX/gallery" > "$OUT/gall
 sleep 11; shot "$OUT/zoom-0.png"
 python3 -I "$ROOT/scripts/e2e/keys.py" ctrl+equal ctrl+equal ctrl+equal >/dev/null; sleep 1.5; shot "$OUT/zoom-1.png"
 Z="$OUT/cfg-z/bevy-ui-gallery/appearance.json"
-grep -q '"zoom": 1.5' "$Z"; check "three Ctrl+= presses save a zoom of 1.5 ($(grep -o '"zoom": [0-9.]*' "$Z" 2>/dev/null))" $?
+grep -q '"zoom": 1.5' "$Z"; rc=$?; check "three Ctrl+= presses save a zoom of 1.5 ($(grep -o '"zoom": [0-9.]*' "$Z" 2>/dev/null))" $rc
 # the page heading "Controls" is at the top left; its text width grows with the zoom: count the lit columns of the strip it sits in
 w0=$(convert "$OUT/zoom-0.png" -crop 400x36+0+95 +repage -threshold 55% -trim -format "%w" info: 2>/dev/null)
 w1=$(convert "$OUT/zoom-1.png" -crop 400x60+0+95 +repage -threshold 55% -trim -format "%w" info: 2>/dev/null)
 [ "${w1:-0}" -gt "${w0:-999}" ]; check "the content is drawn bigger at zoom 1.5 (heading $w0 px -> $w1 px wide)" $?
 python3 -I "$ROOT/scripts/e2e/keys.py" ctrl+0 >/dev/null; sleep 1.5; shot "$OUT/zoom-2.png"
-grep -q '"zoom": 1.0' "$Z"; check "Ctrl+0 resets the saved zoom ($(grep -o '"zoom": [0-9.]*' "$Z" 2>/dev/null))" $?
+grep -q '"zoom": 1.0' "$Z"; rc=$?; check "Ctrl+0 resets the saved zoom ($(grep -o '"zoom": [0-9.]*' "$Z" 2>/dev/null))" $rc
 w2=$(convert "$OUT/zoom-2.png" -crop 400x36+0+95 +repage -threshold 55% -trim -format "%w" info: 2>/dev/null)
 [ "$w2" = "$w0" ]; check "after the reset the content is back to its first size (heading $w0 px, now $w2 px)" $?
 stop
@@ -233,7 +233,7 @@ w=$(grep -o '"width": [0-9.]*' "$L" 2>/dev/null | grep -o '[0-9.]*$' | head -1)
 a=$(region_rgb "$OUT/resize-0.png" 6x40+320+400); b=$(region_rgb "$OUT/resize-1.png" 6x40+320+400)
 [ "$a" != "$b" ]; check "the sidebar visibly widened (a pixel strip at x=320 changed: $a -> $b)" $?
 python3 -I "$ROOT/scripts/e2e/drag.py" 350,400 60,400 >/dev/null; sleep 1.5
-grep -q '"collapsed": true' "$L"; check "dragging the edge far left collapses the sidebar (saved: $(grep -o '"collapsed": [a-z]*' "$L" 2>/dev/null))" $?
+grep -q '"collapsed": true' "$L"; rc=$?; check "dragging the edge far left collapses the sidebar (saved: $(grep -o '"collapsed": [a-z]*' "$L" 2>/dev/null))" $rc
 stop
 BEVY_UI_CONFIG_DIR="$OUT/cfg-r" BEVY_UI_DESKTOP=macos "$EX/shell" > "$OUT/shell-r.log" 2>&1 & PID=$!
 sleep 11; shot "$OUT/resize-2.png"; stop
