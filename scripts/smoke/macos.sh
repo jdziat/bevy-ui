@@ -36,10 +36,12 @@ if command -v cliclick >/dev/null 2>&1 || brew install cliclick >/dev/null 2>&1;
   sleep 20
   # The toolbar's first button sits right of the traffic lights: window x + 78 + 12 + 17, y + 22 (this runner's screen is 1024x768 at scale 1, and the window opens at its seeded 100,100; the button measured at about 215,133).
   for pos in "215,133" "205,130" "225,136"; do
-    cliclick c:"$pos" 2>>"$OUT/cliclick.err"; sleep 4
+    cliclick c:"$pos" 2>>"$OUT/cliclick.err"; sleep 3
+    swift "$ROOT/scripts/smoke/click.swift" ${pos%,*} ${pos#*,} >> "$OUT/click-swift.txt" 2>&1; sleep 4
     grep -q '"collapsed": true' "$C/shell/layout.json" 2>/dev/null && break
   done
   grep -q '"collapsed": true' "$C/shell/layout.json" 2>/dev/null; rc=$?; check "a real click on the toolbar button collapses the sidebar (saved: $(cat "$C/shell/layout.json" 2>/dev/null | tr -d ' \n'))" $rc
+  cat "$OUT/click-swift.txt" 2>/dev/null
   screencapture -x "$OUT/shell-after-click.png"
   kill $PID 2>/dev/null; wait $PID 2>/dev/null
 else
