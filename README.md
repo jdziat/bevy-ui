@@ -95,8 +95,8 @@ double-click maximise be tested with real mouse input. It is not a desktop's WM.
 
 **Not run on real macOS or Windows hardware.** Both targets type-check from Linux: the app crate and every example for
 `x86_64-pc-windows-gnu`, and for `x86_64-apple-darwin` once `blake3`'s `pure` feature is set (Bevy's `blake3` otherwise needs an Apple C
-toolchain; the setting is a local-only edit, not in the repo). Type-checking is not running. CI builds and tests on all three OSes
-and runs the e2e suite on Linux only, and no remote has been pushed to yet, so those jobs have never run. The OS reads for dark mode,
+toolchain; the setting is a local-only edit, not in the repo). Type-checking is not running. CI builds and tests on all three OSes, runs the e2e suite on Linux, and runs a GUI smoke on real macOS and Windows runners (the OS
+reads return answers, `hello`, `shell` and `gallery` open a window, draw and do not panic; no input is injected there). The OS reads for dark mode,
 accent and contrast on macOS and Windows parse the commands' output (tested against sample output) but have not been run against the
 real commands. Native file dialogs were only exercised on their failure path (no session bus), not with a real picker. The Linux screen
 reader bridge (`screen-reader` feature, AT-SPI) compiles and starts but was not tested with Orca.

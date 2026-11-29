@@ -69,6 +69,8 @@ jobs:
       - run: cargo build --locked -p bevy-ui-app --examples
       - name: macOS - the OS reads, then each app opens a window and draws
         if: runner.os == 'macOS'
+        env:
+          SMOKE_OUT: ${{ runner.temp }}/bevy-ui-smoke
         run: scripts/smoke/macos.sh
       - name: Windows - the OS reads, then each app opens a window and draws
         if: runner.os == 'Windows'
@@ -78,9 +80,7 @@ jobs:
         if: always()
         with:
           name: smoke-${{ matrix.os }}
-          path: |
-            /tmp/bevy-ui-smoke
-            ${{ runner.temp }}/bevy-ui-smoke
+          path: ${{ runner.temp }}/bevy-ui-smoke
           if-no-files-found: ignore
 
   lint:
