@@ -34,7 +34,7 @@ fn ui(mut ui: UiContext) {
 | Crate | What it is |
 | --- | --- |
 | `bevy-ui-core` | The pure model: design tokens, five built-in themes, the four OS skins, user theme files (JSON, `extends`, colour expressions, validation), the `Look` resolver, geometry. No Bevy, no egui, no IO. |
-| `bevy-ui-kit` | The widgets: buttons, toggles, fields, selects, tabs, panes and splits, menus, popovers, dialogs, sheets, toasts, lists, trees, tables and data views, markdown, diff and code highlighting. Every widget reads the tokens, draws every state, meets the 24 px target size and publishes AccessKit nodes. |
+| `bevy-ui-kit` | The widgets: buttons, toggles, fields, selects, tabs, panes and splits, menus, popovers, dialogs, sheets, toasts, lists, trees, tables and data views, markdown, diff and code highlighting, and the macOS app pieces: `toolbar` (round icon buttons, title, status and picker capsules, a grouped action capsule), `sidebar` (view switcher, section headers, repository and worktree rows, active agents), `card`, `palette`, `surface` (floating panels) and `glass` (the Liquid Glass edge). Every widget reads the tokens, draws every state, meets the 24 px target size and publishes AccessKit nodes. |
 | `bevy-ui-app` | The Bevy plugin that ties them to a window. |
 
 ## What the plugin does
@@ -64,26 +64,31 @@ Fedora: `libxkbcommon-x11`). A Wayland-only session does not need it. This was f
 cargo run -p bevy-ui-app --example hello     # the smallest app
 cargo run -p bevy-ui-app --example gallery   # every widget, with a live Appearance sheet
 cargo run -p bevy-ui-app --example notes     # a small complete app: list, editor, dialogs, toasts with Undo
+cargo run -p bevy-ui-app --example shell     # a Prowl-style window: toolbar, sidebar, session tabs, canvas of cards, Cmd/Ctrl+K palette
 cargo run -p bevy-ui-app --example theme -- dump dark > mine.json   # start a theme
 cargo run -p bevy-ui-app --example theme -- check mine.json         # check one
 ```
 
 ## Verified, and not
 
-`scripts/e2e.sh` runs the examples in a virtual X display with injected mouse input and asserts on what they draw and write. 21
-checks, all passing on Linux:
+`scripts/e2e.sh` runs the examples in a virtual X display with injected mouse input and asserts on what they draw and write. 40
+checks, all passing on Linux, including on a real GitHub Linux runner:
 
 - every skin (GNOME, KDE, Windows, macOS) starts without a panic and draws its window controls;
 - a saved light choice draws a light page; a user theme's accent reaches the Primary button, and an edit to the file changes it
   while the app runs;
-- the window's size and position are written after a move and restored on relaunch; a window the OS maximises (not the app's
-  button) is saved as maximised and its restore is saved too; a position on a monitor that is gone opens on screen;
+- the window's size and position are written after a move and restored on relaunch; a window the OS maximises is saved as maximised;
+  a position on a monitor that is gone opens on screen;
 - the notes app: New note adds a row, Delete asks and shows an Undo toast, Undo clears it;
-- Open without a D-Bus session shows an error toast instead of hanging.
+- the Prowl-style shell on the macOS look: floating panels on a darker ground, the capsule toolbar, and clicks on a card, a worktree
+  row, the view switcher and a session tab each move the selection; the command palette opens, filters and highlights one row;
+- Open without a D-Bus session shows an error toast instead of hanging;
+- a real AT-SPI client (what Orca uses) reads the app's accessibility tree and finds the window controls, a button and a switch by
+  role and name.
 
-The checks were tried against deliberate breakage (title bar not drawn, position not restored) and fail when they should. There are
-also 882 unit and integration tests. The window manager's move is emulated by sending the synthetic `ConfigureNotify` a real one
-sends, since the virtual display has no window manager.
+The checks were tried against deliberate breakage (title bar not drawn, floating panels off, card, worktree and tab clicks removed)
+and fail when they should. There are also 900 unit and integration tests. The window manager's move and maximise are emulated by
+sending the events a real one sends, since the virtual display has no window manager.
 
 **Not run on real macOS or Windows hardware.** Both targets type-check from Linux: the app crate and every example for
 `x86_64-pc-windows-gnu`, and for `x86_64-apple-darwin` once `blake3`'s `pure` feature is set (Bevy's `blake3` otherwise needs an Apple C
@@ -97,7 +102,8 @@ Linux screen readers: Bevy does not enable `accesskit_unix` by default, so an ap
 `screen-reader` feature, which this crate turns on. Upstream `accesskit_unix` panics on its own thread when a session bus exists but the
 AT-SPI bus socket does not (a minimal container or CI runner); the app keeps running. Turn the feature off for such environments.
 
-Known gap: the macOS menu bar is not wired (egui menus are drawn in the window).
+Known gaps: the macOS menu bar is not wired (egui menus are drawn in the window). egui cannot blur what is behind the window, so the
+Liquid Glass themes are translucent-looking fills and a rim, not the system compositor's glass.
 
 ## Licence
 
