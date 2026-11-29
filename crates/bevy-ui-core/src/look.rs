@@ -14,6 +14,53 @@ use crate::skin::{Skin, SkinChoice, SkinMetrics};
 use crate::tokens::{Rgb, TermScheme, Theme, ThemeChoice, Tokens};
 use crate::usertheme::{ResolvedUser, ThemeSet};
 
+/// The interface zoom levels, as a browser steps them: what Cmd or Ctrl with plus and minus walks through.
+pub const ZOOM_LEVELS: [f32; 13] = [
+    0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0,
+];
+pub const ZOOM_MIN: f32 = 0.5;
+pub const ZOOM_MAX: f32 = 3.0;
+
+/// `zoom` held to its range, rounded to a hundredth so repeated steps never drift; a value that is not a number is 1.
+pub fn clamp_zoom(zoom: f32) -> f32 {
+    if zoom.is_finite() {
+        (zoom.clamp(ZOOM_MIN, ZOOM_MAX) * 100.0).round() / 100.0
+    } else {
+        1.0
+    }
+}
+
+/// The next level above `zoom` (the top level stays).
+pub fn zoom_in(zoom: f32) -> f32 {
+    let z = clamp_zoom(zoom);
+    ZOOM_LEVELS
+        .iter()
+        .copied()
+        .find(|l| *l > z + 0.004)
+        .unwrap_or(ZOOM_MAX)
+}
+
+/// The next level below `zoom` (the bottom level stays).
+pub fn zoom_out(zoom: f32) -> f32 {
+    let z = clamp_zoom(zoom);
+    ZOOM_LEVELS
+        .iter()
+        .rev()
+        .copied()
+        .find(|l| *l < z - 0.004)
+        .unwrap_or(ZOOM_MIN)
+}
+
+/// The level nearest `zoom`, for a control that offers the levels.
+pub fn nearest_zoom_level(zoom: f32) -> usize {
+    let z = clamp_zoom(zoom);
+    ZOOM_LEVELS
+        .iter()
+        .enumerate()
+        .min_by(|a, b| (a.1 - z).abs().total_cmp(&(b.1 - z).abs()))
+        .map_or(5, |(i, _)| i)
+}
+
 /// What the app (or its person) chose. The default follows the OS in everything.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LookSettings {
@@ -21,6 +68,9 @@ pub struct LookSettings {
     pub skin: SkinChoice,
     /// A multiplier of the text and the controls sized from it (1.0 is the skin's own size).
     pub text_scale: f32,
+    /// The interface zoom: everything (layout, hit targets, text) grows by this factor, as a browser's zoom does. 1.0 is the OS's own
+    /// scale; the window's DPI scale is applied on top. See [`ZOOM_LEVELS`].
+    pub zoom: f32,
     /// `None` follows the OS.
     pub reduced_motion: Option<bool>,
     /// The app's own accent. It beats the OS accent.
@@ -36,6 +86,7 @@ impl Default for LookSettings {
             theme: ThemeChoice::System,
             skin: SkinChoice::Auto,
             text_scale: 1.0,
+            zoom: 1.0,
             reduced_motion: None,
             accent: None,
             follow_os_accent: true,
@@ -63,6 +114,8 @@ pub struct Look {
     /// (`skip_glass_overlay`).
     pub metrics: SkinMetrics,
     pub text_scale: f32,
+    /// The interface zoom, held to its range.
+    pub zoom: f32,
     pub reduced_motion: bool,
     /// The user theme in force, if any (its fonts and look knobs are read from it).
     pub user: Option<ResolvedUser>,
@@ -128,6 +181,7 @@ impl Look {
             tokens,
             metrics,
             text_scale: crate::tokens::clamp_ui_text_scale(settings.text_scale),
+            zoom: clamp_zoom(settings.zoom),
             reduced_motion: settings.reduced_motion.unwrap_or(sys.reduced_motion),
             user,
             fallback_reason,
@@ -332,6 +386,46 @@ mod tests {
             ..LookSettings::default()
         };
         assert!(!Look::resolve(&off, &sys, &none, Skin::Gnome).reduced_motion);
+    }
+
+    #[test]
+    fn zoom_steps_through_the_levels_and_stops_at_the_ends() {
+        assert_eq!(zoom_in(1.0), 1.1);
+        assert_eq!(zoom_in(1.1), 1.25);
+        assert_eq!(zoom_out(1.0), 0.9);
+        assert_eq!(zoom_out(0.9), 0.8);
+        assert_eq!(zoom_in(ZOOM_MAX), ZOOM_MAX, "the top stays");
+        assert_eq!(zoom_out(ZOOM_MIN), ZOOM_MIN, "the bottom stays");
+        // From between levels (a pinch leaves it there) a step goes to the next level in that direction.
+        assert_eq!(zoom_in(1.03), 1.1);
+        assert_eq!(zoom_out(1.03), 1.0);
+        // Walking all the way up and down visits every level once.
+        let mut z = ZOOM_MIN;
+        let mut up = vec![z];
+        while zoom_in(z) != z {
+            z = zoom_in(z);
+            up.push(z);
+        }
+        assert_eq!(up, ZOOM_LEVELS.to_vec());
+    }
+
+    #[test]
+    fn zoom_is_clamped_rounded_and_never_a_non_number() {
+        assert_eq!(clamp_zoom(99.0), ZOOM_MAX);
+        assert_eq!(clamp_zoom(0.01), ZOOM_MIN);
+        assert_eq!(clamp_zoom(f32::NAN), 1.0);
+        assert_eq!(clamp_zoom(1.2345), 1.23);
+        let none = ThemeSet::new();
+        for z in [0.0, 1.5, 7.0, f32::INFINITY] {
+            let s = LookSettings {
+                zoom: z,
+                ..LookSettings::default()
+            };
+            let l = Look::resolve(&s, &SystemPrefs::default(), &none, Skin::Gnome);
+            assert!((ZOOM_MIN..=ZOOM_MAX).contains(&l.zoom), "{z} -> {}", l.zoom);
+        }
+        assert_eq!(nearest_zoom_level(1.0), 5);
+        assert_eq!(nearest_zoom_level(1.2), 7);
     }
 
     #[test]

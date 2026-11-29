@@ -9,6 +9,8 @@ def walk(n, depth=0):
     try:
         # The role's stable identifier (`push-button`), not its display word: that varies between AT-SPI versions ("push button" or "button").
         role, name = n.get_role().value_nick.replace("-", " "), n.get_name()
+        # Newer AT-SPI says "button" where older says "push button": the same role, so one word for both.
+        role = "button" if role in ("push button", "button") else role
     except Exception:
         return
     if name:

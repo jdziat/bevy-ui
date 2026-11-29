@@ -40,6 +40,8 @@ pub mod knobs;
 pub mod os;
 pub mod themes;
 pub mod window_state;
+pub mod zoom;
+pub use zoom::{ZoomAction, ZoomChanged};
 
 pub use bevy_ui_core as core;
 pub use bevy_ui_kit as kit;
@@ -81,6 +83,8 @@ pub struct BevyUiPlugin {
     pub title: Option<String>,
     /// How long an idle app waits before it looks at the OS and the themes folder again, focused.
     pub idle_frame: Duration,
+    /// Cmd or Ctrl with plus, minus and 0, Cmd or Ctrl with the wheel, and the trackpad pinch change the interface zoom (see [`zoom`]).
+    pub zoom_keys: bool,
     /// Load the appearance from `appearance.json` beside the themes folder at start, and save it there on every change.
     pub persist: bool,
 }
@@ -96,7 +100,13 @@ impl BevyUiPlugin {
             title: Some(app.to_string()),
             idle_frame: Duration::from_millis(500),
             persist: false,
+            zoom_keys: true,
         }
+    }
+    /// Turn the zoom keys, wheel and pinch on or off. The zoom setting itself works either way.
+    pub fn zoom_keys(mut self, on: bool) -> Self {
+        self.zoom_keys = on;
+        self
     }
     /// Keep the person's appearance choices in `appearance.json` (see [`appearance`]).
     pub fn persist(mut self, on: bool) -> Self {
@@ -379,6 +389,8 @@ impl Plugin for BevyUiPlugin {
                 font_tx,
             })
             .insert_resource(Applied::default())
+            .insert_resource(zoom::ZoomInput(self.zoom_keys))
+            .add_message::<ZoomChanged>()
             .insert_resource(Dirty(true))
             .insert_resource(UiReady(false))
             .insert_resource(Watch(
@@ -393,8 +405,10 @@ impl Plugin for BevyUiPlugin {
             .add_systems(
                 Update,
                 (
+                    zoom::input.run_if(|z: Res<zoom::ZoomInput>| z.0),
                     poll_inputs,
                     resolve_look,
+                    zoom::apply_to_context,
                     save_settings,
                     apply_chrome_actions,
                     track_maximised,
@@ -541,6 +555,8 @@ fn apply_look(
     mut ready: ResMut<UiReady>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
+    // egui's own zoom on the same keys changes the context's zoom factor, which fights the plugin's scale factor.
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
     if applied.revision == current.revision && applied.first && !dirty.0 {
         return Ok(());
     }

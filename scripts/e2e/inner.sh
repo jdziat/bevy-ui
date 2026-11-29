@@ -173,7 +173,7 @@ tree=$(dbus-run-session -- "$ROOT/scripts/e2e/atspi.sh" 2>"$OUT/atspi-diag.txt")
 if [ "$tree" = "SKIP" ] || ! command -v dbus-run-session >/dev/null; then
   echo "skip  screen reader tree (no at-spi-bus-launcher or dbus-run-session)"
 else
-  for want in "push button|Click me" "toggle button|Notifications" "push button|Close" "push button|Minimise" "push button|Maximise"; do
+  for want in "button|Click me" "toggle button|Notifications" "button|Close" "button|Minimise" "button|Maximise"; do
     echo "$tree" | grep -qxF "$want"; check "AT-SPI exposes \"$want\"" $?
   done
 fi

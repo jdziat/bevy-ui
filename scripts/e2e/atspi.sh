@@ -28,7 +28,7 @@ for try in 1 2 3 4 5 6 7 8 9 10; do
   python3 -I "$ROOT/scripts/e2e/atspi_tree.py" >"$LOG/tree.txt" 2>"$LOG/tree.err"
   # Done when everything the checks look for is there: the app registers first and fills in its tree over the next frames.
   have=1
-  for want in "push button|Click me" "toggle button|Notifications" "push button|Close" "push button|Minimise" "push button|Maximise"; do
+  for want in "button|Click me" "toggle button|Notifications" "button|Close" "button|Minimise" "button|Maximise"; do
     grep -qxF "$want" "$LOG/tree.txt" || have=0
   done
   [ "$have" = 1 ] && break
