@@ -27,23 +27,28 @@ for app in hello shell gallery; do
   [ "$size" -gt 60000 ]; check "$app drew something (screen capture $size bytes)" $?
   n=$(grep -c panicked "$OUT/$app.log"); [ "$n" = 0 ]; check "$app ran without a panic" $?
 done
-# 3. Real input: the shell (a frameless Unified window) opens at a seeded position; a click on its toolbar's sidebar button collapses
-# the sidebar, which the app saves to layout.json. cliclick posts real mouse events (needs the runner's accessibility permission).
-if command -v cliclick >/dev/null 2>&1 || brew install cliclick >/dev/null 2>&1; then
-  C="$OUT/cfg-click"; rm -rf "$C"; mkdir -p "$C/shell"
-  echo '{"version":1,"width":1100.0,"height":720.0,"x":100,"y":100,"maximised":false}' > "$C/shell/window.json"
-  BEVY_UI_CONFIG_DIR="$C" "$EX/shell" > "$OUT/shell-click.log" 2>&1 & PID=$!
-  sleep 20
-  # The toolbar's first button sits right of the traffic lights: window x + 78 + 12 + 17, y + 22 (this runner's screen is 1024x768 at scale 1, and the window opens at its seeded 100,100; the button measured at about 215,85).
-  for pos in "220,84" "218,80" "225,88"; do
-    swift "$ROOT/scripts/smoke/click.swift" ${pos%,*} ${pos#*,} >> "$OUT/click-swift.txt" 2>&1; sleep 4
-    grep -q '"collapsed": true' "$C/shell/layout.json" 2>/dev/null && break
-  done
-  grep -q '"collapsed": true' "$C/shell/layout.json" 2>/dev/null; rc=$?; check "a real click on the toolbar button collapses the sidebar (saved: $(cat "$C/shell/layout.json" 2>/dev/null | tr -d ' \n'))" $rc
-  cat "$OUT/click-swift.txt" 2>/dev/null
-  screencapture -x "$OUT/shell-after-click.png"
-  kill $PID 2>/dev/null; wait $PID 2>/dev/null
+# 3. Real input: the shell (a frameless Unified window) opens wherever macOS puts it; a click on its toolbar's first button collapses
+# the sidebar, which the app saves to layout.json. click.swift posts real CoreGraphics events (the runner grants accessibility).
+C="$OUT/cfg-click"; rm -rf "$C"; mkdir -p "$C/shell"
+echo '{"version":1,"width":1100.0,"height":720.0,"x":100,"y":100,"maximised":false}' > "$C/shell/window.json"
+BEVY_UI_CONFIG_DIR="$C" "$EX/shell" > "$OUT/shell-click.log" 2>&1 & PID=$!
+sleep 20
+python3 -m pip install --quiet --user pillow 2>>"$OUT/pip.err"
+screencapture -x "$OUT/shell-click.png"
+xy=$(python3 "$ROOT/scripts/smoke/find_red.py" "$OUT/shell-click.png")
+echo "red light at: $xy"
+if [ "$xy" != "none" ]; then
+  lx=${xy% *}; ly=${xy#* }
+  # The toolbar's first button's centre sits about 118 px right of and 3 px below the red light.
+  bx=$((lx + 118)); by=$((ly + 3))
+  echo "clicking the toolbar button at $bx,$by"
+  swift "$ROOT/scripts/smoke/click.swift" "$bx" "$by" >> "$OUT/click-swift.txt" 2>&1
+  sleep 5
+  grep -q '"collapsed": true' "$C/shell/layout.json" 2>/dev/null
+  check "a real click on the toolbar button collapses the sidebar (saved: $(tr -d ' \n' < "$C/shell/layout.json" 2>/dev/null))" $?
 else
-  fail "cliclick could not be installed"
+  fail "the shell window was not found in the screenshot"
 fi
+screencapture -x "$OUT/shell-after-click.png"
+kill $PID 2>/dev/null; wait $PID 2>/dev/null
 exit $FAILS
