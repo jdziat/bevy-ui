@@ -43,9 +43,7 @@ if [ "$xy" != "none" ]; then
   bx=$((lx + 98)); by=$((ly + 3))
   echo "clicking the toolbar button at $bx,$by"
   # The first click only makes the window key (a real user's click would activate it); the second is the one the button sees.
-  swift "$ROOT/scripts/smoke/click.swift" "$bx" "$by" >> "$OUT/click-swift.txt" 2>&1
-  sleep 1
-  swift "$ROOT/scripts/smoke/click.swift" "$bx" "$by" >> "$OUT/click-swift.txt" 2>&1
+  swift "$ROOT/scripts/smoke/click.swift" "$bx" "$by" Shell >> "$OUT/click-swift.txt" 2>&1
   sleep 5
   grep -q '"collapsed": true' "$C/shell/layout.json" 2>/dev/null
   check "a real click on the toolbar button collapses the sidebar (saved: $(tr -d ' \n' < "$C/shell/layout.json" 2>/dev/null))" $?
