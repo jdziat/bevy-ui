@@ -18,13 +18,15 @@ func post(_ t: CGEventType) {
     e?.post(tap: .cghidEventTap)
 }
 post(.mouseMoved); usleep(400_000)
-if let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left) {
-    down.setIntegerValueField(.mouseEventClickState, value: 1)
-    down.post(tap: .cghidEventTap)
-    usleep(150_000)
-    CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+for click in 1...2 {
+    if let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left) {
+        down.setIntegerValueField(.mouseEventClickState, value: Int64(click))
+        down.post(tap: .cghidEventTap)
+        usleep(150_000)
+        CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+    }
+    usleep(600_000)
 }
-usleep(300_000)
 print("cursor now \(CGEvent(source: nil)!.location); frontmost \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
 if let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] {
     let hits = info.filter { w in
