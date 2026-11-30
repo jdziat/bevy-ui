@@ -26,7 +26,11 @@ if let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCur
 }
 usleep(300_000)
 print("cursor now \(CGEvent(source: nil)!.location); frontmost \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
-if let under = CGEvent(source: nil)?.windowUnderMouse() {
-    print("under the cursor: \(under.map { "\($0)" } ?? "none")")
+if let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] {
+    let hits = info.filter { w in
+        guard let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
+        return x >= b["X"]! && x <= b["X"]! + b["Width"]! && y >= b["Y"]! && y <= b["Y"]! + b["Height"]!
+    }
+    print("windows at the point:", hits.compactMap { $0[kCGWindowOwnerName as String] as? String })
 }
 print("clicked \(p)")
