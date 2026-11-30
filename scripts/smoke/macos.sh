@@ -47,9 +47,23 @@ if [ "$xy" != "none" ]; then
   sleep 5
   grep -q '"collapsed": true' "$C/shell/layout.json" 2>/dev/null
   check "a real click on the toolbar button collapses the sidebar (saved: $(tr -d ' \n' < "$C/shell/layout.json" 2>/dev/null))" $?
+  # Probe: the same click path on an in-window widget (the sidebar's view switcher, third segment at about lights.x+207, y+51): the sidebar's rows change.
+  python3 "$ROOT/scripts/smoke/find_red.py" "$OUT/shell-click.png" >/dev/null 2>&1
+  sx=$((lx + 207)); sy=$((ly + 51))
+  swift "$ROOT/scripts/smoke/click.swift" "$sx" "$sy" Shell >> "$OUT/click-swift.txt" 2>&1
+  sleep 3
+  python3 - "$OUT/shell-before-probe.png" "$OUT/shell-after-probe.png" <<'PY'
+import sys
+from PIL import Image
+a = Image.open(sys.argv[1]).convert('RGB'); b = Image.open(sys.argv[2]).convert('RGB')
+d = sum(1 for y in range(150, 700, 3) for x in range(80, 360, 3) if a.getpixel((x, y)) != b.getpixel((x, y)))
+print("probe-diff", d)
+PY
 else
   fail "the shell window was not found in the screenshot"
 fi
+cp "$OUT/shell-click.png" "$OUT/shell-before-probe.png"
+screencapture -x "$OUT/shell-after-probe.png" 2>/dev/null
 screencapture -x "$OUT/shell-after-click.png"
 kill $PID 2>/dev/null; wait $PID 2>/dev/null
 exit $FAILS
