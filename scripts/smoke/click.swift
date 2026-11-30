@@ -1,21 +1,32 @@
-// Posts a real left click at screen point x,y with CoreGraphics events, bringing every app of the executable's name to the front first
-// (a synthetic click to a window that is not key is delivered as an activation click only: the press the button should see is swallowed).
+// Posts a real left click at screen point x,y with CoreGraphics events and prints what the window server saw: the cursor position, the
+// frontmost app, and the window under the point (its owner). A synthetic click to a window that is not frontmost is an activation
+// click only: the button under the cursor never sees the press.
 // Usage: click.swift X Y [AppName]
-import Cocoa
+import AppKit
+import CoreGraphics
 let a = CommandLine.arguments
-let p = CGPoint(x: Double(a[1])!, y: Double(a[2])!)
-let app = a.count > 3 ? a[3] : nil
+let x = Double(a[1])!, y = Double(a[2])!
+let p = CGPoint(x: x, y: y)
 print("accessibility trusted: \(AXIsProcessTrusted())")
-if let app {
-    let script = NSAppleScript(source: "tell application \"\(app)\" to activate")
-    var err: NSDictionary?
-    script?.executeAndReturnError(&err)
-    usleep(600_000) // let the activation settle
+if a.count > 3, let running = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == a[3] && $0.activationPolicy == .regular }) {
+    running.activate(options: [.activateAllWindows])
+    usleep(800_000)
+    print("activated \(running.localizedName ?? a[3]) pid \(running.processIdentifier); frontmost now \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
 }
 func post(_ t: CGEventType) {
     let e = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)
     e?.post(tap: .cghidEventTap)
 }
 post(.mouseMoved); usleep(400_000)
-post(.leftMouseDown); usleep(150_000); post(.leftMouseUp)
+if let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left) {
+    down.setIntegerValueField(.mouseEventClickState, value: 1)
+    down.post(tap: .cghidEventTap)
+    usleep(150_000)
+    CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+}
+usleep(300_000)
+print("cursor now \(CGEvent(source: nil)!.location); frontmost \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+if let under = CGEvent(source: nil)?.windowUnderMouse() {
+    print("under the cursor: \(under.map { "\($0)" } ?? "none")")
+}
 print("clicked \(p)")
