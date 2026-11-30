@@ -42,6 +42,9 @@ if [ "$xy" != "none" ]; then
   # The toolbar's first button's centre sits about 98 px right of and 3 px below the red light (measured on the runner).
   bx=$((lx + 98)); by=$((ly + 3))
   echo "clicking the toolbar button at $bx,$by"
+  # The first click only makes the window key (a real user's click would activate it); the second is the one the button sees.
+  swift "$ROOT/scripts/smoke/click.swift" "$bx" "$by" >> "$OUT/click-swift.txt" 2>&1
+  sleep 1
   swift "$ROOT/scripts/smoke/click.swift" "$bx" "$by" >> "$OUT/click-swift.txt" 2>&1
   sleep 5
   grep -q '"collapsed": true' "$C/shell/layout.json" 2>/dev/null
