@@ -1,26 +1,45 @@
-// Posts a real left click at screen point x,y with CoreGraphics events, at both tap points (hid and session), after bringing the named
-// app to the front. A synthetic click on a window that is not frontmost is an activation click only, so the app is activated first and
-// the frontmost app afterwards is printed as evidence.
-// Usage: click.swift X Y [AppName]
+// Activates the process PID, finds its on-screen window's logical origin via CGWindowList, and posts a single left click
+// at (window.x + DX, window.y + DY) using CoreGraphics events. Works identically on 1x CI displays and 2x Retina displays.
+// Usage: click.swift PID DX DY
 import AppKit
 import CoreGraphics
-let a = CommandLine.arguments
-let x = Double(a[1])!, y = Double(a[2])!
-let p = CGPoint(x: x, y: y)
+
+guard CommandLine.arguments.count == 4,
+      let pid = Int32(CommandLine.arguments[1]),
+      let dx = Double(CommandLine.arguments[2]),
+      let dy = Double(CommandLine.arguments[3])
+else {
+    fputs("usage: click.swift PID DX DY\n", stderr)
+    exit(2)
+}
+
 print("accessibility trusted: \(AXIsProcessTrusted())")
-if a.count > 3, let running = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == a[3] && $0.activationPolicy == .regular }) {
-    running.activate(options: [.activateAllWindows])
-    usleep(800_000)
-    print("frontmost after activate: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+guard let running = NSRunningApplication(processIdentifier: pid) else {
+    fputs("no running app with pid \(pid)\n", stderr)
+    exit(1)
 }
-func post(_ t: CGEventType, _ tap: CGEventTapLocation) {
+running.activate(options: [.activateAllWindows])
+usleep(500_000)
+
+guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
+      let win = list.first(where: {
+          ($0[kCGWindowOwnerPID as String] as? Int32) == pid
+              && (($0[kCGWindowLayer as String] as? Int) ?? -1) == 0
+      }),
+      let bounds = win[kCGWindowBounds as String] as? [String: Double],
+      let wx = bounds["X"],
+      let wy = bounds["Y"]
+else {
+    fputs("no on-screen window for pid \(pid)\n", stderr)
+    exit(1)
+}
+
+let p = CGPoint(x: wx + dx, y: wy + dy)
+func post(_ t: CGEventType) {
     let e = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)
-    e?.post(tap: tap)
+    e?.post(tap: .cghidEventTap)
 }
-post(.mouseMoved, .cghidEventTap); usleep(400_000)
-post(.leftMouseDown, .cghidEventTap); usleep(150_000); post(.leftMouseUp, .cghidEventTap)
-usleep(400_000)
-post(.leftMouseDown, .cgSessionEventTap); usleep(150_000); post(.leftMouseUp, .cgSessionEventTap)
-usleep(400_000)
-print("cursor now \(CGEvent(source: nil)!.location); frontmost \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
-print("clicked \(p)")
+post(.mouseMoved); usleep(300_000)
+post(.leftMouseDown); usleep(120_000); post(.leftMouseUp)
+usleep(300_000)
+print("window (\(wx), \(wy)); frontmost \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"); clicked \(p)")
