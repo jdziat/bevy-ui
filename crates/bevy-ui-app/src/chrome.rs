@@ -343,8 +343,10 @@ pub fn draw(ctx: &egui::Context, bar: &Bar) -> DrawnBar {
             out
         }
         ChromeMode::Unified => {
-            // The app's toolbar is the bar: only the resize edges here.
-            if !state.maximised
+            // The app's toolbar is the bar: on non-macOS it is frameless so draw custom resize edges;
+            // macOS keeps its native decorated full-size window frame.
+            if !cfg!(target_os = "macos")
+                && !state.maximised
                 && let Some(a) = edges(ctx)
             {
                 out.actions.push(a);
@@ -663,10 +665,11 @@ pub fn controls_in(
 }
 
 /// Draw `toolbar` as the window's title bar. What it does depends on the chrome mode:
-/// - `Unified`: the toolbar keeps room for the skin's window controls, draws them, drags the window by its empty parts and maximises on a
-///   double click;
-/// - `Native` on macOS: room is kept for the system's own traffic lights, and the empty parts still drag (the transparent title bar is
-///   under the content);
+/// - `Unified` on macOS: the window keeps its native transparent full-size title bar, so the toolbar leaves room for the system
+///   traffic lights, drags by its empty parts and maximises on a double click;
+/// - `Unified` elsewhere: the frameless toolbar keeps room for the skin's window controls, draws them, drags the window by its empty
+///   parts and maximises on a double click;
+/// - `Native` on macOS: room is kept for the system's own traffic lights, and the empty parts still drag;
 /// - anything else: just the toolbar.
 ///
 /// The style (capsules on macOS, flat elsewhere) follows the look. Returns what the toolbar reports (`pressed` and so on).
@@ -678,10 +681,14 @@ pub fn toolbar(
     toolbar: bevy_ui_kit::toolbar::Toolbar,
 ) -> bevy_ui_kit::toolbar::Output {
     let mode = window.mode.resolve();
-    let (left, right) = match mode {
-        ChromeMode::Unified => controls_room(&look.metrics, look.text_scale),
-        ChromeMode::Native if cfg!(target_os = "macos") => (bevy_ui_kit::toolbar::LIGHTS_W, 0.0),
-        _ => (0.0, 0.0),
+    let macos_native_bar =
+        cfg!(target_os = "macos") && matches!(mode, ChromeMode::Native | ChromeMode::Unified);
+    let (left, right) = if macos_native_bar {
+        (bevy_ui_kit::toolbar::LIGHTS_W, 0.0)
+    } else if mode == ChromeMode::Unified {
+        controls_room(&look.metrics, look.text_scale)
+    } else {
+        (0.0, 0.0)
     };
     let out = toolbar
         .style(bevy_ui_kit::toolbar::Style::for_look(&look.tokens))
@@ -697,7 +704,7 @@ pub fn toolbar(
             window.request(ChromeAction::DragMove);
         }
     }
-    if mode == ChromeMode::Unified {
+    if mode == ChromeMode::Unified && !macos_native_bar {
         let state = FrameState {
             maximised: window.maximised,
             focused: window.focused,

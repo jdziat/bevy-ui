@@ -283,6 +283,10 @@ pub fn window_plugin(title: &str) -> WindowPlugin {
 /// `window_plugin` for a chosen [`ChromeMode`].
 pub fn window_plugin_for(title: &str, chrome: ChromeMode) -> WindowPlugin {
     let mode = chrome.resolve();
+    // On macOS both Native and Unified keep the OS window frame with a transparent full-size title bar:
+    // borderless NSWindows lose rounded corners, shadow, native traffic lights, and drop mouseUp events.
+    let macos_native_bar =
+        cfg!(target_os = "macos") && matches!(mode, ChromeMode::Native | ChromeMode::Unified);
     WindowPlugin {
         primary_window: Some(Window {
             title: title.to_string(),
@@ -290,11 +294,11 @@ pub fn window_plugin_for(title: &str, chrome: ChromeMode) -> WindowPlugin {
                 window_state::DEFAULT_SIZE.0 as u32,
                 window_state::DEFAULT_SIZE.1 as u32,
             ),
-            decorations: !matches!(mode, ChromeMode::Custom | ChromeMode::Unified),
+            decorations: macos_native_bar
+                || !matches!(mode, ChromeMode::Custom | ChromeMode::Unified),
             transparent: false,
-            // macOS: the content runs under a transparent title bar, the unified look of a native Mac app.
-            fullsize_content_view: mode == ChromeMode::Native && cfg!(target_os = "macos"),
-            titlebar_transparent: mode == ChromeMode::Native && cfg!(target_os = "macos"),
+            fullsize_content_view: macos_native_bar,
+            titlebar_transparent: macos_native_bar,
             titlebar_show_title: false,
             resize_constraints: bevy::window::WindowResizeConstraints {
                 min_width: 360.0,
@@ -803,5 +807,20 @@ fn apply_chrome_actions(
                 exit.write(AppExit::Success);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unified_uses_native_transparent_titlebar_on_macos_and_frameless_elsewhere() {
+        let plugin = window_plugin_for("Shell", ChromeMode::Unified);
+        let w = plugin.primary_window.expect("primary window");
+        assert_eq!(w.decorations, cfg!(target_os = "macos"));
+        assert_eq!(w.fullsize_content_view, cfg!(target_os = "macos"));
+        assert_eq!(w.titlebar_transparent, cfg!(target_os = "macos"));
+        assert!(!w.titlebar_show_title);
     }
 }
