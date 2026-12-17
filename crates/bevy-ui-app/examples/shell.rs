@@ -1,429 +1,633 @@
-//! A Prowl-style window: a toolbar on the ground, a sidebar and a canvas of cards floating on it.
+//! A Prowl-style native Bevy 0.18 workspace window: Unified toolbar, collapsible/resizable floating
+//! sidebar (with O(log N) virtualized scrolling for 100,000+ rows via `SHELL_ROWS`), session tab
+//! strip, 2x2 card canvas, and Cmd/Ctrl+K command palette.
 //!
-//! `cargo run -p bevy-ui-app --example shell`   (`BEVY_UI_DESKTOP=macos` for the macOS look from any OS)
+//! `cargo run -p bevy-ui-app --example shell`
 
+use std::ops::Range;
+
+use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::prelude::*;
+use bevy::ui_widgets::{Activate, ValueChange};
 use bevy_ui_app::core::status::Activity;
-use bevy_ui_app::kit::card::Card;
+use bevy_ui_app::kit::card::{UiCard, UiCardState};
 use bevy_ui_app::kit::icons::Icon;
-use bevy_ui_app::kit::palette::{self, Entry, Palette};
-use bevy_ui_app::kit::pane::rgb;
-use bevy_ui_app::kit::sidebar::{self, Agent, Worktree};
-use bevy_ui_app::kit::surface;
-use bevy_ui_app::kit::tabs::{TabItem, TabStrip};
-use bevy_ui_app::kit::toolbar::{self, Item, Toolbar};
-use bevy_ui_app::kit::virtual_rows;
-use bevy_ui_app::{BevyUiPlugin, BevyUiSet, UiContext, UiLayout, UiPass, egui};
-
-#[derive(Resource)]
-struct State {
-    view: usize,
-    worktree: usize,
-    card: usize,
-    tab: u64,
-    repos_open: bool,
-    /// The sidebar's repositories and worktrees, flattened, and the height of each row (`SHELL_ROWS=50000` makes it big).
-    rows: Vec<Row>,
-    heights: Vec<f32>,
-    palette: bool,
-    query: String,
-    highlight: usize,
-}
-
-fn main() {
-    App::new()
-        .add_plugins(DefaultPlugins.set(bevy_ui_app::window_plugin_for(
-            "Shell",
-            bevy_ui_app::ChromeMode::Unified,
-        )))
-        .add_plugins(
-            BevyUiPlugin::new("shell")
-                .chrome(bevy_ui_app::ChromeMode::Unified)
-                .persist(true),
-        )
-        .insert_resource(State {
-            view: 1,
-            worktree: 2,
-            card: 0,
-            tab: 1,
-            repos_open: true,
-            rows: demo_rows(),
-            heights: Vec::new(),
-            palette: std::env::var("SHELL_PALETTE").is_ok_and(|v| !v.is_empty()),
-            query: std::env::var("SHELL_PALETTE").unwrap_or_default(),
-            highlight: 0,
-        })
-        .add_systems(UiPass, ui.after(BevyUiSet))
-        .run();
-}
-
-/// One row of the sidebar list.
-enum Row {
-    Repo(String, [u8; 3]),
-    Worktree {
-        name: String,
-        detail: String,
-        count: Option<u32>,
-        diff: Option<(u32, u32)>,
-        attention: bool,
-    },
-}
-
-/// The demo data: the three repositories of the screenshots, or `SHELL_ROWS` worktrees spread over repositories of eight.
-fn demo_rows() -> Vec<Row> {
-    let n: usize = std::env::var("SHELL_ROWS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    if n == 0 {
-        let wt = |name: &str, detail: &str, count, diff, attention| Row::Worktree {
-            name: name.into(),
-            detail: detail.into(),
-            count,
-            diff,
-            attention,
-        };
-        return vec![
-            Row::Repo("Kingfisher".into(), BLUE),
-            wt("main", "Default", None, None, false),
-            wt("fix/cache-expiry", "cache-expiry", None, None, false),
-            wt(
-                "feature/retry-downloader",
-                "retry-downloader",
-                Some(1),
-                Some((26, 0)),
-                true,
-            ),
-            Row::Repo("Prowl".into(), TEAL),
-            Row::Repo("MeetCat".into(), AMBER),
-        ];
-    }
-    let mut rows = Vec::with_capacity(n + n / 8 + 1);
-    for i in 0..n {
-        if i % 8 == 0 {
-            rows.push(Row::Repo(
-                format!("repository-{:05}", i / 8),
-                [BLUE, TEAL, AMBER][(i / 8) % 3],
-            ));
-        }
-        rows.push(Row::Worktree {
-            name: format!("feature/worktree-{i:06}-with-a-long-branch-name"),
-            detail: format!("worktree-{i:06}"),
-            count: (i % 5 == 0).then_some((i % 7) as u32 + 1),
-            diff: (i % 9 == 0).then_some(((i % 40) as u32, (i % 11) as u32)),
-            attention: i % 13 == 0,
-        });
-    }
-    rows
-}
+use bevy_ui_app::kit::palette::{PaletteChosen, PaletteClosed, PaletteEntry, UiPalette};
+use bevy_ui_app::kit::scroll::UiScrollArea;
+use bevy_ui_app::kit::sidebar::{
+    AgentRow, REPO_ROW_H, SidebarResized, UiNavRow, WORKTREE_ROW_H, spawn_agent_row, spawn_sidebar,
+};
+use bevy_ui_app::kit::tabs::{TabItem, UiTabStrip};
+use bevy_ui_app::kit::theme::{TextRole, TokenColor, surface_floats};
+use bevy_ui_app::kit::toggle::{Segment, UiSegmented};
+use bevy_ui_app::kit::toolbar::{ToolbarItem, ToolbarPressed, UiToolbar};
+use bevy_ui_app::kit::virtual_list::VirtualMetrics;
+use bevy_ui_app::{
+    BevyUiPlugin, BevyUiStartup, ChromeMode, CurrentLook, UiLayout, UiShell, WindowChrome, chrome,
+};
 
 const BLUE: [u8; 3] = [0x3b, 0x82, 0xf6];
 const TEAL: [u8; 3] = [0x14, 0xb8, 0xa6];
 const AMBER: [u8; 3] = [0xf5, 0x9e, 0x0b];
 
-fn ui(
-    mut ui: UiContext,
-    mut st: ResMut<State>,
-    mut layout: ResMut<UiLayout>,
-    mut window: ResMut<bevy_ui_app::WindowChrome>,
-) {
-    let Some(cx) = ui.get() else { return };
-    let (t, m) = (cx.tokens, cx.motion);
-    let ctx = cx.ctx;
+enum SidebarRow {
+    Repo {
+        name: String,
+        tint: [u8; 3],
+    },
+    Worktree {
+        name: String,
+        subtitle: String,
+        badge: Option<String>,
+        icon: Icon,
+    },
+}
 
-    // Cmd+K on macOS, Ctrl+K elsewhere (egui's COMMAND), opens the palette; it is also opened by the toolbar's status pill.
-    if ctx.input_mut(|i| {
-        i.consume_shortcut(&egui::KeyboardShortcut::new(
-            egui::Modifiers::COMMAND,
-            egui::Key::K,
-        ))
-    }) {
-        st.palette = !st.palette;
-        st.query.clear();
-        st.highlight = 0;
+fn demo_rows() -> Vec<SidebarRow> {
+    let n: usize = std::env::var("SHELL_ROWS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    if n == 0 {
+        return vec![
+            SidebarRow::Repo {
+                name: "Kingfisher".into(),
+                tint: BLUE,
+            },
+            SidebarRow::Worktree {
+                name: "main".into(),
+                subtitle: "Default".into(),
+                badge: None,
+                icon: Icon::Star,
+            },
+            SidebarRow::Worktree {
+                name: "fix/cache-expiry".into(),
+                subtitle: "cache-expiry".into(),
+                badge: None,
+                icon: Icon::Star,
+            },
+            SidebarRow::Worktree {
+                name: "feature/retry-downloader".into(),
+                subtitle: "retry-downloader".into(),
+                badge: Some("+26".into()),
+                icon: Icon::Branch,
+            },
+            SidebarRow::Repo {
+                name: "Prowl".into(),
+                tint: TEAL,
+            },
+            SidebarRow::Repo {
+                name: "MeetCat".into(),
+                tint: AMBER,
+            },
+        ];
     }
-
-    egui::TopBottomPanel::top("shell-toolbar")
-        .frame(egui::Frame::NONE.fill(surface::ground_color(t)))
-        .exact_height(toolbar::HEIGHT)
-        .show(ctx, |ui| {
-            let out = bevy_ui_app::chrome::toolbar(
-                ui,
-                cx.look,
-                &mut window,
-                m,
-                Toolbar::new("shell")
-                    .leading(vec![Item::icon(Icon::Sidebar, "Toggle sidebar")])
-                    .title("Claude Code", Some(Icon::Play))
-                    .status("20:53 \u{2014} Open Command Palette")
-                    .picker("Zed", [0xf9, 0x73, 0x16])
-                    .trailing(vec![
-                        Item::action(Icon::Play, "Run"),
-                        Item::action(Icon::Terminal, "Build"),
-                        Item::action(Icon::Check, "Check"),
-                        Item::action(Icon::Bell, "Test"),
-                    ]),
-            );
-            if out.pressed.as_deref() == Some("Toggle sidebar") {
-                layout.sidebar("main", 268.0).toggle();
-            }
-        });
-
-    // The sidebar: its width and collapse state live in the plugin's layout (saved between runs); the edge is a draggable handle.
-    let window_w = ctx.content_rect().width();
-    let side = layout.sidebar("main", 268.0);
-    let shown = side.shown_width(window_w);
-    if shown > 0.0 {
-        if st.heights.len() != st.rows.len() {
-            st.heights = st
-                .rows
-                .iter()
-                .map(|r| match r {
-                    Row::Repo(..) => sidebar::REPO_ROW_H,
-                    Row::Worktree { .. } => sidebar::WORKTREE_ROW_H,
-                })
-                .collect();
-        }
-        let panel = egui::SidePanel::left("shell-sidebar")
-            .resizable(false)
-            .exact_width(shown)
-            .frame(
-                egui::Frame::NONE
-                    .fill(surface::ground_color(t))
-                    .inner_margin(egui::Margin {
-                        left: 8,
-                        right: 0,
-                        top: 0,
-                        bottom: 8,
-                    }),
-            )
-            .show(ctx, |ui| {
-                surface::region(ui, t, 10.0, |ui| {
-                    egui::Frame::NONE
-                        .inner_margin(egui::Margin::same(8))
-                        .show(ui, |ui| {
-                            sidebar::icon_switcher(
-                                ui,
-                                t,
-                                "shell-switcher",
-                                &[
-                                    (Icon::List, "List"),
-                                    (Icon::Columns, "Canvas"),
-                                    (Icon::Rows, "Shelf"),
-                                ],
-                                &mut st.view,
-                            );
-                            ui.add_space(8.0);
-                            if sidebar::section_header(ui, t, "Repositories", Some(st.repos_open)) {
-                                st.repos_open = !st.repos_open;
-                            }
-                            // The agents sit at the bottom at their own height; the list takes the room between and is virtualized, so
-                            // fifty thousand worktrees cost what fifty do.
-                            let agents_h = 3.0 * 52.0 + 40.0;
-                            let list_h = (ui.available_height() - agents_h - 8.0).max(60.0);
-                            if st.repos_open {
-                                ui.allocate_ui(egui::vec2(ui.available_width(), list_h), |ui| {
-                                    let State {
-                                        rows,
-                                        heights,
-                                        worktree,
-                                        ..
-                                    } = &mut *st;
-                                    let sel = *worktree;
-                                    let mut clicked = None;
-                                    virtual_rows::show(
-                                        ui,
-                                        "shell-repos",
-                                        heights,
-                                        4,
-                                        |ui, i, rect| {
-                                            let mut row_ui =
-                                                ui.new_child(egui::UiBuilder::new().max_rect(rect));
-                                            match &rows[i] {
-                                                Row::Repo(name, tint) => {
-                                                    sidebar::repo_row(
-                                                        &mut row_ui,
-                                                        t,
-                                                        name,
-                                                        Some(*tint),
-                                                    );
-                                                }
-                                                Row::Worktree {
-                                                    name,
-                                                    detail,
-                                                    count,
-                                                    diff,
-                                                    attention,
-                                                } => {
-                                                    let w = Worktree {
-                                                        name,
-                                                        detail,
-                                                        icon: if *attention {
-                                                            Icon::Branch
-                                                        } else {
-                                                            Icon::Star
-                                                        },
-                                                        count: *count,
-                                                        diff: *diff,
-                                                        icon_tint: attention.then_some(t.blocked),
-                                                    };
-                                                    if sidebar::worktree_row(
-                                                        &mut row_ui,
-                                                        t,
-                                                        &w,
-                                                        sel == i,
-                                                        true,
-                                                    )
-                                                    .clicked()
-                                                    {
-                                                        clicked = Some(i);
-                                                    }
-                                                }
-                                            }
-                                        },
-                                    );
-                                    if let Some(i) = clicked {
-                                        *worktree = i;
-                                    }
-                                });
-                            } else {
-                                ui.allocate_space(egui::vec2(ui.available_width(), list_h));
-                            }
-                            ui.add_space(8.0);
-                            sidebar::active_agents(
-                                ui,
-                                t,
-                                &[
-                                    Agent {
-                                        harness: "Claude Code",
-                                        project: "Kingfisher",
-                                        project_tint: BLUE,
-                                        branch: "feature/retry-downloader",
-                                        state: Activity::Blocked,
-                                    },
-                                    Agent {
-                                        harness: "Codex",
-                                        project: "MeetCat",
-                                        project_tint: AMBER,
-                                        branch: "feature/auth",
-                                        state: Activity::Done,
-                                    },
-                                    Agent {
-                                        harness: "Claude Code",
-                                        project: "Prowl",
-                                        project_tint: TEAL,
-                                        branch: "feature/agent-island-roster",
-                                        state: Activity::Idle,
-                                    },
-                                ],
-                            );
-                        });
-                });
+    let mut rows = Vec::with_capacity(n + n / 8 + 1);
+    for i in 0..n {
+        if i % 8 == 0 {
+            rows.push(SidebarRow::Repo {
+                name: format!("repository-{:05}", i / 8),
+                tint: [BLUE, TEAL, AMBER][(i / 8) % 3],
             });
-        let side = layout.sidebar("main", 268.0);
-        sidebar::resize_handle(ctx, t, "main", panel.response.rect, side, window_w, 268.0);
-    }
-
-    egui::CentralPanel::default().frame(surface::ground(t)).show(ctx, |ui| {
-        // The session tab strip across the top of the canvas.
-        let items = [
-            TabItem::new(1, "Action Required | Add per-token rate limit").with_mark(Icon::Terminal, "Codex"),
-            TabItem::new(2, "Trace chat request routing").with_mark(Icon::Terminal, "Claude Code").busy(),
-            TabItem::new(3, "Summarize remote folders docs").with_mark(Icon::Terminal, "Pi"),
-        ];
-        let strip = ui.scope(|ui| {
-            TabStrip::new("shell-tabs", "Sessions", &items, Some(st.tab))
-                .add_button("New session")
-                .show(ui, t)
-        });
-        if let Some(id) = strip.inner.selected {
-            st.tab = id;
         }
-        ui.add_space(surface::GAP);
-        let gap = surface::GAP;
-        let full = ui.available_size();
-        let w = (full.x - gap) / 2.0;
-        let h = (full.y - gap) / 2.0;
-        let cards = [
-            ("Prowl", "AgentIslandWindowController", BLUE, Some(BLUE)),
-            ("Prowl", "git log --oneline --graph", TEAL, Some(TEAL)),
-            ("Kingfisher", "ImageDownloader exponential-backoff", AMBER, Some(t.blocked)),
-            ("MeetCat", "Inspect project structure", t.accent, Some(t.done)),
-        ];
-        ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-        egui::Grid::new("shell-cards").spacing([gap, gap]).show(ui, |ui| {
-            for (i, (title, sub, tint, dot)) in cards.iter().enumerate() {
-                let mut c = Card::new(("shell-card", i), title)
-                    .subtitle(sub)
-                    .tint(*tint)
-                    .selected(st.card == i);
-                if let Some(d) = dot {
-                    c = c.dot(*d);
-                }
-                if c.show(ui, t, egui::vec2(w, h), |ui| {
-                    ui.label(
-                        egui::RichText::new("$ cargo test --workspace\n   Compiling bevy-ui-kit\n    Finished in 4.2s")
-                            .monospace()
-                            .color(rgb(t.terminal_text)),
-                    );
-                }) {
-                    st.card = i;
-                }
-                if i % 2 == 1 {
-                    ui.end_row();
-                }
-            }
+        rows.push(SidebarRow::Worktree {
+            name: format!("feature/worktree-{i:06}-with-a-long-branch-name"),
+            subtitle: format!("worktree-{i:06}"),
+            badge: (i % 9 == 0).then(|| format!("+{}", i % 40)),
+            icon: if i % 13 == 0 {
+                Icon::Branch
+            } else {
+                Icon::Star
+            },
         });
-    });
+    }
+    rows
+}
 
-    if st.palette {
-        let entries = palette_entries();
-        let State {
-            query, highlight, ..
-        } = &mut *st;
-        match Palette::new("shell", &entries).show(ctx, t, query, highlight) {
-            palette::Outcome::Open => {}
-            palette::Outcome::Chosen(_) | palette::Outcome::Closed => st.palette = false,
+#[derive(Resource)]
+struct ShellState {
+    sidebar_entity: Entity,
+    scroll_entity: Entity,
+    top_spacer: Entity,
+    rows_host: Entity,
+    bottom_spacer: Entity,
+    palette_entity: Option<Entity>,
+    selected_card: usize,
+    selected_row: usize,
+    card_entities: Vec<Entity>,
+    rows: Vec<SidebarRow>,
+    metrics: VirtualMetrics,
+    rendered_range: Range<usize>,
+    rendered_selected: Option<usize>,
+}
+
+impl Default for ShellState {
+    fn default() -> Self {
+        let rows = demo_rows();
+        let heights: Vec<f32> = rows
+            .iter()
+            .map(|r| match r {
+                SidebarRow::Repo { .. } => REPO_ROW_H,
+                SidebarRow::Worktree { .. } => WORKTREE_ROW_H,
+            })
+            .collect();
+        let metrics = VirtualMetrics::from_heights(&heights);
+        Self {
+            sidebar_entity: Entity::PLACEHOLDER,
+            scroll_entity: Entity::PLACEHOLDER,
+            top_spacer: Entity::PLACEHOLDER,
+            rows_host: Entity::PLACEHOLDER,
+            bottom_spacer: Entity::PLACEHOLDER,
+            palette_entity: None,
+            selected_card: 0,
+            selected_row: 2,
+            card_entities: Vec::new(),
+            rows,
+            metrics,
+            rendered_range: 0..0,
+            rendered_selected: None,
         }
     }
 }
 
-const _: fn() = || {
-    let _ = palette::WIDTH;
-};
+fn main() {
+    App::new()
+        .add_plugins(
+            DefaultPlugins.set(bevy_ui_app::window_plugin_for("Shell", ChromeMode::Unified)),
+        )
+        .add_plugins(
+            BevyUiPlugin::new("shell")
+                .title(Some("Shell"))
+                .chrome(ChromeMode::Unified)
+                .persist(true),
+        )
+        .init_resource::<ShellState>()
+        .add_systems(Startup, setup.after(BevyUiStartup))
+        .add_systems(
+            Update,
+            (handle_shortcuts, sync_sidebar_layout, sync_virtual_rows),
+        )
+        .run();
+}
 
-fn palette_entries() -> Vec<Entry> {
-    vec![
-        Entry::new(
+#[allow(clippy::too_many_arguments)]
+fn setup(
+    mut commands: Commands,
+    shell: Res<UiShell>,
+    current: Res<CurrentLook>,
+    chrome_state: Res<WindowChrome>,
+    mut layout: ResMut<UiLayout>,
+    mut state: ResMut<ShellState>,
+    mut focus: ResMut<InputFocus>,
+    mut focus_visible: ResMut<InputFocusVisible>,
+) {
+    let look = &current.look;
+    let floats = surface_floats(&look.tokens);
+    let side_w = layout.sidebar("main", 268.0_f32).width;
+    let mut sidebar_entity = Entity::PLACEHOLDER;
+    let mut scroll_entity = Entity::PLACEHOLDER;
+    let mut top_spacer = Entity::PLACEHOLDER;
+    let mut rows_host = Entity::PLACEHOLDER;
+    let mut bottom_spacer = Entity::PLACEHOLDER;
+    let mut card_entities = Vec::new();
+
+    commands.entity(shell.content).with_children(|root| {
+        // Top Unified Toolbar
+        let tb = chrome::spawn_toolbar(
+            root,
+            chrome_state.mode,
+            &look.metrics,
+            look.text_scale,
+            chrome_state.maximised,
+            UiToolbar::new()
+                .leading(vec![ToolbarItem::icon(Icon::Sidebar, "Toggle sidebar")])
+                .title("Claude Code", Some(Icon::Play))
+                .status("20:53 \u{2014} Open Command Palette")
+                .picker("Zed", [0xf9, 0x73, 0x16])
+                .trailing(vec![
+                    ToolbarItem::action(Icon::Play, "Run"),
+                    ToolbarItem::action(Icon::Terminal, "Build"),
+                    ToolbarItem::action(Icon::Check, "Check"),
+                    ToolbarItem::action(Icon::Bell, "Test"),
+                ]),
+        );
+        root.commands().entity(tb).observe(on_toolbar_pressed);
+
+        // Main horizontal body: Sidebar + Canvas
+        root.spawn(Node {
+            width: Val::Percent(100.0_f32),
+            flex_grow: 1.0_f32,
+            min_height: Val::Px(0.0_f32),
+            flex_direction: FlexDirection::Row,
+            ..default()
+        })
+        .with_children(|body| {
+            let (sb, handle) = spawn_sidebar(body, side_w, floats, |side| {
+                UiSegmented::new(
+                    "View switcher",
+                    vec![
+                        Segment::icon(Icon::List, "List"),
+                        Segment::icon(Icon::Columns, "Canvas"),
+                        Segment::icon(Icon::Rows, "Shelf"),
+                    ],
+                    1,
+                )
+                .full_width()
+                .spawn_in(side);
+
+                side.spawn((
+                    Text::new("Repositories"),
+                    TextFont::default(),
+                    TextColor::WHITE,
+                    TextRole::micro(),
+                ));
+
+                scroll_entity = UiScrollArea::vertical().spawn_in(side, |list| {
+                    top_spacer = list
+                        .spawn(Node {
+                            width: Val::Percent(100.0_f32),
+                            height: Val::Px(0.0_f32),
+                            flex_shrink: 0.0_f32,
+                            ..default()
+                        })
+                        .id();
+                    rows_host = list
+                        .spawn(Node {
+                            width: Val::Percent(100.0_f32),
+                            flex_direction: FlexDirection::Column,
+                            flex_shrink: 0.0_f32,
+                            ..default()
+                        })
+                        .id();
+                    bottom_spacer = list
+                        .spawn(Node {
+                            width: Val::Percent(100.0_f32),
+                            height: Val::Px(0.0_f32),
+                            flex_shrink: 0.0_f32,
+                            ..default()
+                        })
+                        .id();
+                });
+
+                side.spawn((
+                    Text::new("Active Agents"),
+                    TextFont::default(),
+                    TextColor::WHITE,
+                    TextRole::micro(),
+                ));
+                spawn_agent_row(
+                    side,
+                    &AgentRow {
+                        harness: "Claude Code",
+                        project: "Kingfisher",
+                        project_tint: BLUE,
+                        branch: "feature/retry-downloader",
+                        state: Activity::Blocked,
+                    },
+                );
+                spawn_agent_row(
+                    side,
+                    &AgentRow {
+                        harness: "Codex",
+                        project: "MeetCat",
+                        project_tint: AMBER,
+                        branch: "feature/auth",
+                        state: Activity::Done,
+                    },
+                );
+                spawn_agent_row(
+                    side,
+                    &AgentRow {
+                        harness: "Claude Code",
+                        project: "Prowl",
+                        project_tint: TEAL,
+                        branch: "feature/agent-island-roster",
+                        state: Activity::Idle,
+                    },
+                );
+            });
+            sidebar_entity = sb;
+            body.commands().entity(handle).observe(
+                |ev: On<SidebarResized>, mut layout: ResMut<UiLayout>| {
+                    layout
+                        .sidebar("main", 268.0_f32)
+                        .set_width(ev.target_width);
+                },
+            );
+
+            // Canvas column
+            body.spawn(Node {
+                flex_grow: 1.0_f32,
+                height: Val::Percent(100.0_f32),
+                padding: UiRect::all(Val::Px(10.0_f32)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(10.0_f32),
+                overflow: Overflow::clip(),
+                ..default()
+            })
+            .with_children(|canvas| {
+                let strip = UiTabStrip::new(
+                    "Sessions",
+                    vec![
+                        TabItem::new(1, "Action Required | Add per-token rate limit")
+                            .icon(Icon::Terminal)
+                            .closable(),
+                        TabItem::new(2, "Trace chat request routing")
+                            .icon(Icon::Terminal)
+                            .busy(),
+                        TabItem::new(3, "Summarize remote folders docs").icon(Icon::Terminal),
+                    ],
+                    Some(1),
+                )
+                .add_button("New session")
+                .spawn_in(canvas);
+                canvas
+                    .commands()
+                    .entity(strip)
+                    .observe(|_ev: On<ValueChange<u64>>| {});
+
+                // 2x2 Card Grid
+                let cards = [
+                    ("Prowl", "AgentIslandWindowController", BLUE, BLUE),
+                    ("Prowl", "git log --oneline --graph", TEAL, TEAL),
+                    (
+                        "Kingfisher",
+                        "ImageDownloader exponential-backoff",
+                        AMBER,
+                        look.tokens.blocked,
+                    ),
+                    (
+                        "MeetCat",
+                        "Inspect project structure",
+                        look.tokens.accent,
+                        look.tokens.done,
+                    ),
+                ];
+                canvas
+                    .spawn(Node {
+                        width: Val::Percent(100.0_f32),
+                        flex_grow: 1.0_f32,
+                        display: Display::Grid,
+                        grid_template_columns: vec![GridTrack::fr(1.0_f32), GridTrack::fr(1.0_f32)],
+                        grid_template_rows: vec![GridTrack::fr(1.0_f32), GridTrack::fr(1.0_f32)],
+                        column_gap: Val::Px(10.0_f32),
+                        row_gap: Val::Px(10.0_f32),
+                        ..default()
+                    })
+                    .with_children(|grid| {
+                        for (idx, (title, sub, tint, dot)) in cards.into_iter().enumerate() {
+                            let c = UiCard::new(title)
+                                .subtitle(sub)
+                                .tint(tint)
+                                .dot(dot)
+                                .selected(idx == 0)
+                                .spawn_in(grid, |b| {
+                                    b.spawn((
+                                        Text::new("$ cargo test --workspace\n   Compiling bevy-ui-kit\n    Finished in 4.2s"),
+                                        TextFont::default(),
+                                        TextColor::WHITE,
+                                        TextRole::mono().with_color(TokenColor::TerminalText),
+                                    ));
+                                });
+                            card_entities.push(c);
+                            grid.commands().entity(c).observe(
+                                move |_: On<Activate>,
+                                      mut st: ResMut<ShellState>,
+                                      mut qs: Query<&mut UiCardState>| {
+                                    st.selected_card = idx;
+                                    for (i, &ent) in st.card_entities.iter().enumerate() {
+                                        if let Ok(mut cs) = qs.get_mut(ent) {
+                                            cs.selected = i == idx;
+                                        }
+                                    }
+                                },
+                            );
+                        }
+                    });
+            });
+        });
+    });
+
+    state.sidebar_entity = sidebar_entity;
+    state.scroll_entity = scroll_entity;
+    state.top_spacer = top_spacer;
+    state.rows_host = rows_host;
+    state.bottom_spacer = bottom_spacer;
+    state.card_entities = card_entities;
+
+    if let Ok(q) = std::env::var("SHELL_PALETTE")
+        && !q.is_empty()
+    {
+        open_palette(&mut commands, &mut state, &mut focus, &mut focus_visible, q);
+    }
+}
+
+fn sync_virtual_rows(
+    mut commands: Commands,
+    mut state: ResMut<ShellState>,
+    scroll_q: Query<(&ScrollPosition, &ComputedNode)>,
+    mut nodes: Query<&mut Node>,
+) {
+    let Ok((scroll, computed)) = scroll_q.get(state.scroll_entity) else {
+        return;
+    };
+    let vp_h = if computed.size.y > 1.0_f32 {
+        computed.size.y * computed.inverse_scale_factor
+    } else {
+        480.0_f32
+    };
+    let range = state.metrics.visible_range(scroll.y, vp_h, 4);
+    if range == state.rendered_range && state.rendered_selected == Some(state.selected_row) {
+        return;
+    }
+
+    let top_h = state.metrics.row_top(range.start);
+    let end_y = state.metrics.row_top(range.end);
+    let bottom_h = (state.metrics.total_height() - end_y).max(0.0_f32);
+    if let Ok(mut top) = nodes.get_mut(state.top_spacer) {
+        top.height = Val::Px(top_h);
+    }
+    if let Ok(mut bot) = nodes.get_mut(state.bottom_spacer) {
+        bot.height = Val::Px(bottom_h);
+    }
+
+    let selected = state.selected_row;
+    let host = state.rows_host;
+    commands.entity(host).despawn_related::<Children>();
+    commands.entity(host).with_children(|list| {
+        for idx in range.clone() {
+            match &state.rows[idx] {
+                SidebarRow::Repo { name, tint } => {
+                    UiNavRow::new(name).dot(*tint).spawn_in(list);
+                }
+                SidebarRow::Worktree {
+                    name,
+                    subtitle,
+                    badge,
+                    icon,
+                } => {
+                    let mut r = UiNavRow::new(name)
+                        .icon(*icon)
+                        .subtitle(subtitle)
+                        .selected(idx == selected);
+                    if let Some(b) = badge {
+                        r = r.badge(b);
+                    }
+                    let e = r.spawn_in(list);
+                    list.commands().entity(e).observe(
+                        move |_: On<Activate>, mut st: ResMut<ShellState>| {
+                            st.selected_row = idx;
+                        },
+                    );
+                }
+            }
+        }
+    });
+
+    state.rendered_range = range;
+    state.rendered_selected = Some(selected);
+}
+
+fn on_toolbar_pressed(
+    ev: On<ToolbarPressed>,
+    mut commands: Commands,
+    mut layout: ResMut<UiLayout>,
+    mut state: ResMut<ShellState>,
+    mut focus: ResMut<InputFocus>,
+    mut focus_visible: ResMut<InputFocusVisible>,
+) {
+    match ev.name.as_str() {
+        "Toggle sidebar" => {
+            layout.sidebar("main", 268.0_f32).toggle();
+        }
+        "Status" => {
+            if let Some(p) = state.palette_entity.take() {
+                commands.entity(p).despawn();
+            } else {
+                open_palette(
+                    &mut commands,
+                    &mut state,
+                    &mut focus,
+                    &mut focus_visible,
+                    String::new(),
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn handle_shortcuts(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut commands: Commands,
+    mut state: ResMut<ShellState>,
+    mut focus: ResMut<InputFocus>,
+    mut focus_visible: ResMut<InputFocusVisible>,
+) {
+    let cmd = if cfg!(target_os = "macos") {
+        keys.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight])
+    } else {
+        keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
+    };
+    if cmd && keys.just_pressed(KeyCode::KeyK) {
+        if let Some(p) = state.palette_entity.take() {
+            commands.entity(p).despawn();
+        } else {
+            open_palette(
+                &mut commands,
+                &mut state,
+                &mut focus,
+                &mut focus_visible,
+                String::new(),
+            );
+        }
+    }
+}
+
+fn open_palette(
+    commands: &mut Commands,
+    state: &mut ShellState,
+    focus: &mut InputFocus,
+    focus_visible: &mut InputFocusVisible,
+    initial_query: String,
+) {
+    let entries = vec![
+        PaletteEntry::new(
             Icon::Terminal,
             "Launch Agent: Pi",
             "New Pi in feature/agent-island-roster",
             "\u{2318} 1",
         ),
-        Entry::new(
+        PaletteEntry::new(
             Icon::Terminal,
             "Launch Agent: Amp",
             "New Amp in feature/agent-island-roster",
             "\u{2318} 2",
         ),
-        Entry::new(
+        PaletteEntry::new(
             Icon::Terminal,
             "Launch Agent: Cline",
             "New Cline in feature/agent-island-roster",
             "\u{2318} 3",
         ),
-        Entry::new(
+        PaletteEntry::new(
             Icon::Terminal,
             "Launch Agent: Codex",
             "New Codex in feature/agent-island-roster",
             "\u{2318} 4",
         ),
-        Entry::new(Icon::Gear, "Open Settings", "Preferences", "\u{2318} ,"),
-        Entry::new(
+        PaletteEntry::new(Icon::Gear, "Open Settings", "Preferences", "\u{2318} ,"),
+        PaletteEntry::new(
             Icon::Sidebar,
             "Toggle Sidebar",
             "Show or hide the repositories",
             "\u{2318} B",
         ),
-    ]
+    ];
+    let pal =
+        UiPalette::new(entries)
+            .query(initial_query)
+            .spawn_overlay(commands, focus, focus_visible);
+    commands.entity(pal).observe(
+        |ev: On<PaletteChosen>,
+         mut cmds: Commands,
+         mut st: ResMut<ShellState>,
+         mut layout: ResMut<UiLayout>| {
+            cmds.entity(ev.entity).despawn();
+            st.palette_entity = None;
+            if ev.index == 5 {
+                layout.sidebar("main", 268.0_f32).toggle();
+            }
+        },
+    );
+    commands.entity(pal).observe(
+        |ev: On<PaletteClosed>, mut cmds: Commands, mut st: ResMut<ShellState>| {
+            cmds.entity(ev.entity).despawn();
+            st.palette_entity = None;
+        },
+    );
+    state.palette_entity = Some(pal);
+}
+
+fn sync_sidebar_layout(
+    mut layout: ResMut<UiLayout>,
+    state: Res<ShellState>,
+    mut nodes: Query<&mut Node>,
+) {
+    let side = layout.sidebar("main", 268.0_f32);
+    let shown = side.shown_width(1200.0_f32);
+    if let Ok(mut node) = nodes.get_mut(state.sidebar_entity) {
+        if shown <= 0.0_f32 {
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
+        } else {
+            if node.display != Display::Flex {
+                node.display = Display::Flex;
+            }
+            let total = shown + bevy_ui_app::kit::sidebar::SASH_WIDTH;
+            node.width = Val::Px(total);
+            node.min_width = Val::Px(total);
+        }
+    }
 }

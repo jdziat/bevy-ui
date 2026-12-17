@@ -1,35 +1,5 @@
-//! bevy-ui-app: one plugin that gives a Bevy app a themable, OS-native look.
-//!
-//! ```no_run
-//! use bevy::prelude::*;
-//! use bevy_ui_app::{BevyUiPlugin, UiContext};
-//!
-//! fn main() {
-//!     App::new()
-//!         .add_plugins(DefaultPlugins.set(bevy_ui_app::window_plugin("Notes")))
-//!         .add_plugins(BevyUiPlugin::new("notes"))
-//!         .add_systems(bevy_ui_app::UiPass, ui.after(bevy_ui_app::BevyUiSet))
-//!         .run();
-//! }
-//!
-//! fn ui(mut ui: UiContext) {
-//!     let Some(cx) = ui.get() else { return };
-//!     bevy_ui_app::egui::CentralPanel::default().show(cx.ctx, |panel| {
-//!         panel.label("Hello");
-//!     });
-//! }
-//! ```
-//!
-//! What the plugin does, so an app does not have to:
-//! - picks the skin of the OS it runs on (macOS, Windows, GNOME, KDE) and lays the matching sizes, radii, fonts and window
-//!   controls over the tokens;
-//! - follows the OS light and dark setting, High Contrast, reduced motion and the accent colour, live (the OS is polled on a
-//!   worker thread, never on a frame);
-//! - reads the user's theme files from `<config dir>/<app>/themes/*.json` and shows an edit within about a second;
-//! - draws the title bar in the skin's style when the frame is custom (or leaves the OS frame when it is native);
-//! - installs fonts and the AccessKit tree, and keeps every widget of `bevy_ui_kit` reading the same tokens.
-//!
-//! The app changes the look at run time through [`UiSettings`] and reads the result from [`CurrentLook`].
+//! bevy-ui-app: native Bevy 0.18 desktop UI plugin with live OS theme/accent following, user JSON
+//! themes with hot reload, persistent window/sidebar state, native OS chrome, and AccessKit support.
 
 pub mod appearance;
 pub mod chrome;
@@ -47,47 +17,38 @@ pub use zoom::{ZoomAction, ZoomChanged};
 
 pub use bevy_ui_core as core;
 pub use bevy_ui_kit as kit;
-pub use bevy_ui_kit::egui;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use bevy::ecs::system::SystemParam;
+use bevy::input_focus::InputDispatchPlugin;
+use bevy::input_focus::tab_navigation::TabNavigationPlugin;
 use bevy::prelude::*;
+use bevy::text::Font;
+use bevy::ui_widgets::UiWidgetsPlugins;
 use bevy::window::{PrimaryWindow, WindowTheme, WindowThemeChanged};
-use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 
 use bevy_ui_core::look::{Look, LookSettings, SystemPrefs};
 use bevy_ui_core::skin::Skin;
 use bevy_ui_core::usertheme::ThemeSet;
-use bevy_ui_kit::theme;
+use bevy_ui_kit::BevyUiKitPlugin;
+use bevy_ui_kit::theme::{BgRole, TokenColor, UiFonts, UiTheme};
 
 pub use chrome::{ChromeAction, ChromeMode};
-
-/// The schedule an app's UI systems run in: egui's primary pass, after the look is applied. Add systems with
-/// `app.add_systems(bevy_ui_app::UiPass, my_ui)`.
-pub use bevy_egui::EguiPrimaryContextPass as UiPass;
 
 /// The plugin. Build it with [`BevyUiPlugin::new`] and the builder methods.
 #[derive(Clone)]
 pub struct BevyUiPlugin {
-    /// The app's name: the title of the window, and the folder under the config dir its themes live in.
     pub app: String,
     pub settings: LookSettings,
     pub chrome: ChromeMode,
-    /// The themes folder; `None` means `<config dir>/<app>/themes`.
     pub themes_dir: Option<PathBuf>,
-    /// Read the OS (dark mode, accent, motion, contrast) on a worker thread. Turn it off for a fixed look and for tests.
     pub follow_os: bool,
-    /// Draw the title bar (see [`ChromeMode`]) with the window's title.
     pub title: Option<String>,
-    /// How long an idle app waits before it looks at the OS and the themes folder again, focused.
     pub idle_frame: Duration,
-    /// Cmd or Ctrl with plus, minus and 0, Cmd or Ctrl with the wheel, and the trackpad pinch change the interface zoom (see [`zoom`]).
     pub zoom_keys: bool,
-    /// Load the appearance from `appearance.json` beside the themes folder at start, and save it there on every change.
     pub persist: bool,
 }
 
@@ -105,51 +66,55 @@ impl BevyUiPlugin {
             zoom_keys: true,
         }
     }
-    /// Turn the zoom keys, wheel and pinch on or off. The zoom setting itself works either way.
+
     pub fn zoom_keys(mut self, on: bool) -> Self {
         self.zoom_keys = on;
         self
     }
-    /// Keep the person's appearance choices in `appearance.json` (see [`appearance`]).
+
     pub fn persist(mut self, on: bool) -> Self {
         self.persist = on;
         self
     }
+
     pub fn settings(mut self, settings: LookSettings) -> Self {
         self.settings = settings;
         self
     }
+
     pub fn chrome(mut self, chrome: ChromeMode) -> Self {
         self.chrome = chrome;
         self
     }
+
     pub fn themes_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.themes_dir = Some(dir.into());
         self
     }
+
     pub fn follow_os(mut self, on: bool) -> Self {
         self.follow_os = on;
         self
     }
+
     pub fn title(mut self, title: Option<&str>) -> Self {
         self.title = title.map(str::to_string);
         self
     }
 }
 
-/// What the app wants the look to be. Change it at run time; the plugin re-resolves and re-applies on the next frame.
+/// What the app wants the look to be. Mutate it at runtime to update theme, skin, zoom, or text scale.
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct UiSettings(pub LookSettings);
 
-/// The look in force: tokens, metrics, skin, theme, and why a chosen user theme was not used.
+/// The resolved look in force.
 #[derive(Resource, Clone, Debug)]
 pub struct CurrentLook {
     pub look: Look,
-    /// Bumps on every change, so a widget cache can key on it.
     pub revision: u64,
 }
 
-/// The user themes found on disk (empty when there is no folder), and a warning per file whose newest save was refused.
+/// User themes loaded from `<config dir>/<app>/themes/*.json`.
 #[derive(Resource, Default, Clone)]
 pub struct UserThemes {
     pub set: ThemeSet,
@@ -157,27 +122,33 @@ pub struct UserThemes {
     pub dir: Option<PathBuf>,
 }
 
-/// What the OS says right now: the polled values, and the last light or dark report of the window system.
+/// Polled OS preferences + window theme event.
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct OsPrefs(pub os::OsValues, pub Option<WindowTheme>);
 
-/// The state of the window's frame, for the title bar.
+/// Root entity for the window's content area (below any custom title bar).
+/// Apps spawn their UI as children of `UiShell::content` in `Startup` (`.after(BevyUiStartup)`).
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct UiShell {
+    pub root: Entity,
+    pub content: Entity,
+}
+
+/// Startup system set in which [`BevyUiPlugin`] spawns the 2D camera, [`UiShell`], and any custom title bar.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct BevyUiStartup;
+
+/// The state of the window's frame and queued window actions.
 #[derive(Resource, Debug)]
 pub struct WindowChrome {
     pub mode: ChromeMode,
     pub title: Option<String>,
     pub maximised: bool,
-    /// The window has the keyboard focus (the title bar draws dimmer without it).
     pub focused: bool,
-    /// Where the app may put its own title bar widgets (the free part of the bar), from the last frame.
-    pub free: egui::Rect,
-    /// Actions waiting for the window system.
     actions: Vec<ChromeAction>,
 }
 
 impl WindowChrome {
-    /// Ask the window system for `action` (a drag, a minimise, a maximise, a close): the plugin applies it this frame. A toolbar that is the
-    /// title bar (`chrome::toolbar`) calls this; an app with its own close button can too.
     pub fn request(&mut self, action: ChromeAction) {
         self.actions.push(action);
     }
@@ -190,7 +161,6 @@ impl Default for WindowChrome {
             title: None,
             maximised: false,
             focused: true,
-            free: egui::Rect::NOTHING,
             actions: Vec::new(),
         }
     }
@@ -205,11 +175,9 @@ struct Inbox {
 
 #[derive(Resource, Default)]
 struct Applied {
-    revision: u64,
-    fonts_key: Option<(Skin, bool, Option<u64>)>,
+    fonts_key: Option<(Skin, Option<u64>)>,
     fonts_asked: Option<u64>,
     reply: Option<fonts::FontReply>,
-    first: bool,
 }
 
 #[derive(Resource)]
@@ -218,7 +186,6 @@ struct Dirty(bool);
 #[derive(Resource)]
 struct Store(Option<PathBuf>);
 
-/// Where the window's state is kept, what is on disk, and the size the window had when it was not maximised.
 #[derive(Resource)]
 struct WindowStore {
     dir: Option<PathBuf>,
@@ -227,55 +194,10 @@ struct WindowStore {
     checked_monitors: bool,
 }
 
-/// True once the fonts and the style are in the egui context: drawing a kit widget before that panics (its font family is not bound
-/// yet). [`UiContext::get`] returns `None` until then; a system that takes `EguiContexts` itself can use `run_if(ui_ready)`.
-#[derive(Resource, Default, Clone, Copy, Debug)]
-pub struct UiReady(pub bool);
-
-/// A run condition: the look is applied and the kit may draw.
-pub fn ui_ready(r: Res<UiReady>) -> bool {
-    r.0
-}
-
 #[derive(Resource)]
 struct Watch(themes::Watcher, Timer);
 
-/// A frame of the app's own UI: the egui context and the tokens, or `None` before the first frame has a context.
-pub struct Cx<'a> {
-    pub ctx: &'a mut egui::Context,
-    pub tokens: &'a bevy_ui_core::tokens::Tokens,
-    pub look: &'a Look,
-    pub motion: bevy_ui_kit::button::Motion,
-}
-
-/// The system parameter an app's UI system takes.
-#[derive(SystemParam)]
-pub struct UiContext<'w, 's> {
-    contexts: EguiContexts<'w, 's>,
-    look: Res<'w, CurrentLook>,
-    ready: Res<'w, UiReady>,
-}
-
-impl UiContext<'_, '_> {
-    pub fn get(&mut self) -> Option<Cx<'_>> {
-        if !self.ready.0 {
-            return None;
-        }
-        let ctx = self.contexts.ctx_mut().ok()?;
-        let look = &self.look.look;
-        Some(Cx {
-            ctx,
-            tokens: &look.tokens,
-            motion: bevy_ui_kit::button::Motion {
-                reduced_motion: look.reduced_motion,
-            },
-            look,
-        })
-    }
-}
-
-/// The primary window set up for this crate: the title, and on macOS a transparent title bar over the content when the frame is
-/// native; with a custom frame, no system decorations. Pass it to `DefaultPlugins.set(...)`.
+/// Primary window setup for `ChromeMode::Auto`.
 pub fn window_plugin(title: &str) -> WindowPlugin {
     window_plugin_for(title, ChromeMode::Auto)
 }
@@ -301,8 +223,8 @@ pub fn window_plugin_for(title: &str, chrome: ChromeMode) -> WindowPlugin {
             titlebar_transparent: macos_native_bar,
             titlebar_show_title: false,
             resize_constraints: bevy::window::WindowResizeConstraints {
-                min_width: 360.0,
-                min_height: 240.0,
+                min_width: 360.0_f32,
+                min_height: 240.0_f32,
                 ..default()
             },
             ..default()
@@ -329,7 +251,6 @@ impl Plugin for BevyUiPlugin {
             dir,
         };
 
-        // One read of the OS before the first frame (bounded), so the first frame is already right.
         let first_os = if self.follow_os {
             os::OsPoller::real().poll(os::Deadline::after(Duration::from_millis(800)))
         } else {
@@ -354,8 +275,8 @@ impl Plugin for BevyUiPlugin {
         };
         let sys = system_prefs(&first_os, None);
         let look = Look::resolve(&settings, &sys, &user.set, Skin::host());
+        let initial_knobs = knobs::look_knobs(&look);
 
-        // Remember the window: restore it before the OS window exists (the window entity is there, the OS window is made later).
         let window_dir = if self.persist {
             user.dir
                 .as_deref()
@@ -368,7 +289,7 @@ impl Plugin for BevyUiPlugin {
         let layout = window_dir.as_deref().map(layout::load).unwrap_or_default();
         let mut start_maximised = false;
         if let Some(state) = saved {
-            let state = state.fit(&[], 1.0);
+            let state = state.fit(&[], 1.0_f32);
             let mut q = app
                 .world_mut()
                 .query_filtered::<&mut Window, With<PrimaryWindow>>();
@@ -381,10 +302,19 @@ impl Plugin for BevyUiPlugin {
             }
         }
 
-        if !app.is_plugin_added::<EguiPlugin>() {
-            app.add_plugins(EguiPlugin::default());
+        if !app.is_plugin_added::<InputDispatchPlugin>() {
+            app.add_plugins(InputDispatchPlugin);
         }
-        app.insert_resource(UiSettings(settings))
+        if !app.is_plugin_added::<TabNavigationPlugin>() {
+            app.add_plugins(TabNavigationPlugin);
+        }
+        app.add_plugins((UiWidgetsPlugins, BevyUiKitPlugin, chrome::ChromePlugin));
+
+        let bg = look.tokens.app_bg;
+        app.insert_resource(ClearColor(Color::srgb_u8(bg[0], bg[1], bg[2])))
+            .insert_resource(UiTheme::from_look(look.clone(), initial_knobs))
+            .insert_resource(UiScale(look.zoom))
+            .insert_resource(UiSettings(settings))
             .insert_resource(Store(store))
             .insert_resource(CurrentLook { look, revision: 1 })
             .insert_resource(user)
@@ -411,13 +341,12 @@ impl Plugin for BevyUiPlugin {
                 dir: window_dir.clone(),
                 last: layout.clone(),
                 observed: layout.clone(),
-                changed_at: 0.0,
+                changed_at: 0.0_f32,
             })
             .insert_resource(layout)
             .insert_resource(zoom::ZoomInput(self.zoom_keys))
             .add_message::<ZoomChanged>()
             .insert_resource(Dirty(true))
-            .insert_resource(UiReady(false))
             .insert_resource(Watch(
                 watcher,
                 Timer::new(Duration::from_secs(1), TimerMode::Repeating),
@@ -426,40 +355,37 @@ impl Plugin for BevyUiPlugin {
                 focused_mode: bevy::winit::UpdateMode::reactive(self.idle_frame),
                 unfocused_mode: bevy::winit::UpdateMode::reactive_low_power(self.idle_frame * 4),
             })
-            .add_systems(Startup, (spawn_camera, restore_maximised))
+            .add_systems(
+                Startup,
+                (spawn_camera_and_shell, restore_maximised)
+                    .chain()
+                    .in_set(BevyUiStartup),
+            )
+            .add_systems(
+                PostUpdate,
+                normalize_window_focus_for_a11y.before(bevy::a11y::AccessibilitySystems::Update),
+            )
             .add_systems(
                 Update,
                 (
                     zoom::input.run_if(|z: Res<zoom::ZoomInput>| z.0),
                     poll_inputs,
                     resolve_look,
-                    zoom::apply_to_context,
+                    sync_theme_and_fonts,
+                    zoom::apply_to_ui_scale,
                     layout::persist,
                     save_settings,
-                    apply_chrome_actions,
                     track_maximised,
+                    apply_chrome_actions,
                     remember_window,
                 )
                     .chain(),
-            )
-            .add_systems(
-                EguiPrimaryContextPass,
-                (apply_look, draw_chrome.run_if(ui_ready))
-                    .chain()
-                    .in_set(BevyUiSet),
             );
     }
 }
 
-/// The plugin's own passes (apply the look, draw the title bar). Put an app's UI systems `.after(BevyUiSet)`: egui lays panels out in
-/// the order they are shown, and the title bar must be the first of them.
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct BevyUiSet;
-
 fn system_prefs(os: &os::OsValues, window: Option<WindowTheme>) -> SystemPrefs {
     let from_window = window.map(|w| w == WindowTheme::Dark);
-    // macOS and Windows: winit's report is the system's own and arrives at once. Elsewhere winit has no reliable answer and the
-    // settings portal (polled) is the source of truth.
     let prefers_dark = if cfg!(any(target_os = "macos", target_os = "windows")) {
         from_window.or(os.prefers_dark)
     } else {
@@ -482,21 +408,74 @@ fn spawn_os_worker(tx: Sender<os::OsValues>) {
                 if let Some(v) = poller.poll(os::Deadline::after(Duration::from_secs(2)))
                     && tx.send(v).is_err()
                 {
-                    break; // the app is gone
+                    break;
                 }
                 std::thread::sleep(Duration::from_secs(2));
             }
         });
 }
 
-fn spawn_camera(mut commands: Commands) {
+fn spawn_camera_and_shell(
+    mut commands: Commands,
+    chrome: Res<WindowChrome>,
+    current: Res<CurrentLook>,
+) {
     commands.spawn(Camera2d);
+
+    let mode = chrome.mode.resolve();
+    let title = chrome.title.clone().unwrap_or_default();
+    let metrics = current.look.metrics;
+    let text_scale = current.look.text_scale;
+    let maximised = chrome.maximised;
+    let mut content = Entity::PLACEHOLDER;
+
+    let root = commands
+        .spawn((
+            Node {
+                width: Val::Percent(100.0_f32),
+                height: Val::Percent(100.0_f32),
+                flex_direction: FlexDirection::Column,
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            BackgroundColor::default(),
+            BgRole(TokenColor::Ground),
+        ))
+        .with_children(|root| {
+            if mode == ChromeMode::Custom {
+                chrome::spawn_custom_titlebar(root, &title, &metrics, text_scale, maximised);
+            } else if mode == ChromeMode::Native && cfg!(target_os = "macos") {
+                // Keep top strip clear of macOS system traffic lights in Native mode.
+                root.spawn((
+                    Node {
+                        width: Val::Percent(100.0_f32),
+                        height: Val::Px(chrome::MAC_NATIVE_BAR_H),
+                        min_height: Val::Px(chrome::MAC_NATIVE_BAR_H),
+                        ..default()
+                    },
+                    BackgroundColor::default(),
+                    BgRole(TokenColor::Panel),
+                ));
+            }
+            content = root
+                .spawn(Node {
+                    width: Val::Percent(100.0_f32),
+                    flex_grow: 1.0_f32,
+                    min_height: Val::Px(0.0_f32),
+                    flex_direction: FlexDirection::Column,
+                    overflow: Overflow::clip(),
+                    ..default()
+                })
+                .id();
+        })
+        .id();
+
+    commands.insert_resource(UiShell { root, content });
 }
 
-#[allow(clippy::too_many_arguments)] // a Bevy system: every input is a parameter
-/// Take what the worker threads found and look at the themes folder, then say whether the look must be re-resolved.
+#[allow(clippy::too_many_arguments)]
 fn poll_inputs(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     inbox: Res<Inbox>,
     mut os_prefs: ResMut<OsPrefs>,
     mut watch: ResMut<Watch>,
@@ -517,8 +496,7 @@ fn poll_inputs(
     if let Ok(rx) = inbox.font.lock() {
         while let Ok(r) = rx.try_recv() {
             applied.reply = Some(r);
-            // Force the kit pass: the look itself did not change, only the faces it is drawn with.
-            applied.revision = 0;
+            applied.fonts_key = None;
         }
     }
     for e in theme_events.read() {
@@ -554,7 +532,6 @@ fn resolve_look(
     if !dirty.0 {
         return;
     }
-    // The window system's report wins; the window's own field holds what winit said when it opened.
     let window_theme = os_prefs
         .1
         .or_else(|| windows.single().ok().and_then(|w| w.window_theme));
@@ -565,32 +542,21 @@ fn resolve_look(
         clear.0 = Color::srgb_u8(t.app_bg[0], t.app_bg[1], t.app_bg[2]);
         current.look = look;
         current.revision += 1;
-    } else {
-        // Nothing visible changed: do not wake the kit pass.
-        dirty.0 = false;
     }
+    dirty.0 = false;
 }
 
-/// Apply the look to egui when it changed: fonts, the kit's style, the look knobs.
-fn apply_look(
-    mut contexts: EguiContexts,
+fn sync_theme_and_fonts(
     current: Res<CurrentLook>,
+    mut ui_theme: ResMut<UiTheme>,
+    mut ui_fonts: ResMut<UiFonts>,
     mut applied: ResMut<Applied>,
-    mut dirty: ResMut<Dirty>,
     inbox: Res<Inbox>,
-    mut ready: ResMut<UiReady>,
-) -> Result {
-    let ctx = contexts.ctx_mut()?;
-    // egui's own zoom on the same keys changes the context's zoom factor, which fights the plugin's scale factor.
-    ctx.options_mut(|o| o.zoom_with_keyboard = false);
-    if applied.revision == current.revision && applied.first && !dirty.0 {
-        return Ok(());
-    }
+    fonts: Option<ResMut<Assets<Font>>>,
+) {
     let look = &current.look;
-    let t = &look.tokens;
-    let glass = t.is_macos_family() || t.gnome_flat || t.windows_fluent || t.kde_flat;
+    ui_theme.apply(look.clone(), knobs::look_knobs(look));
 
-    // Fonts: the theme's own lists are looked up off the frame; until the answer is here the skin's faces stay.
     let want = look
         .user
         .as_ref()
@@ -611,71 +577,16 @@ fn apply_look(
         applied.fonts_asked = None;
     }
     let reply = applied.reply.clone().filter(|r| Some(r.key) == wanted_key);
-    let installed = Some((look.skin, glass, reply.as_ref().map(|r| r.key)));
-    if applied.fonts_key != installed {
-        match &reply {
-            Some(r) => {
-                theme::install_look_fonts_with(ctx, look.skin, glass, &r.plan, &r.faces);
-            }
-            None => theme::install_look_fonts(ctx, look.skin, glass),
-        }
-        applied.fonts_key = installed;
-        // New fonts take effect on the next pass; a family not registered yet is an error to draw with, so style next frame.
-        ctx.request_repaint();
-        applied.first = true;
-        return Ok(());
+    let target_key = Some((look.skin, reply.as_ref().map(|r| r.key)));
+    if applied.fonts_key != target_key
+        && let Some(mut font_assets) = fonts
+    {
+        *ui_fonts = match &reply {
+            Some(r) => UiFonts::load_with_overrides(&mut font_assets, look.skin, &r.plan, &r.faces),
+            None => UiFonts::load_bundled(&mut font_assets, look.skin),
+        };
+        applied.fonts_key = target_key;
     }
-
-    bevy_ui_kit::motion::set_look_knobs(ctx, knobs::look_knobs(look));
-    theme::apply_with(
-        ctx,
-        t,
-        &look.metrics,
-        look.text_scale,
-        look.reduced_motion,
-        theme::ApplyOptions {
-            skip_glass_overlay: look.overlay_done(),
-            user_accent: t.user_accent,
-        },
-    );
-    applied.revision = current.revision;
-    applied.first = true;
-    dirty.0 = false;
-    ready.0 = true;
-    ctx.request_repaint();
-    Ok(())
-}
-
-fn draw_chrome(
-    mut contexts: EguiContexts,
-    current: Res<CurrentLook>,
-    mut chrome_state: ResMut<WindowChrome>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-) -> Result {
-    let ctx = contexts.ctx_mut()?;
-    let look = &current.look;
-    let window = windows.single().ok();
-    chrome_state.focused = window.is_none_or(|w| w.focused);
-    let state = chrome::FrameState {
-        maximised: chrome_state.maximised,
-        focused: chrome_state.focused,
-    };
-    let title = chrome_state.title.clone();
-    let drawn = chrome::draw(
-        ctx,
-        &chrome::Bar {
-            mode: chrome_state.mode,
-            tokens: &look.tokens,
-            metrics: &look.metrics,
-            skin: look.skin,
-            text_scale: look.text_scale,
-            title: title.as_deref(),
-            state,
-        },
-    );
-    chrome_state.free = drawn.free;
-    chrome_state.actions.extend(drawn.actions);
-    Ok(())
 }
 
 fn save_settings(settings: Res<UiSettings>, store: Res<Store>) {
@@ -685,6 +596,22 @@ fn save_settings(settings: Res<UiSettings>, store: Res<Store>) {
         && let Err(e) = appearance::save(path, &settings.0)
     {
         warn!("bevy-ui: could not save {}: {e}", path.display());
+    }
+}
+
+fn normalize_window_focus_for_a11y(
+    mut focus: ResMut<bevy::input_focus::InputFocus>,
+    windows: Query<(), With<Window>>,
+    a11y: Query<(), With<bevy::a11y::AccessibilityNode>>,
+) {
+    // Bevy 0.18's InputDispatchPlugin::set_initial_focus sets InputFocus to the primary Window
+    // entity, which lacks an AccessibilityNode; bevy_winit skips publishing the entire AccessKit
+    // tree whenever InputFocus points at an entity without AccessibilityNode.
+    if let Some(ent) = focus.0
+        && windows.contains(ent)
+        && !a11y.contains(ent)
+    {
+        focus.0 = None;
     }
 }
 
@@ -699,8 +626,6 @@ fn restore_maximised(
     }
 }
 
-/// The window's real maximised state, from winit (the OS can maximise a window without our button: a native title bar, a tiling
-/// shortcut, a double click). Runs on the main thread, where winit's windows live.
 fn track_maximised(
     _main_thread: bevy::ecs::system::NonSendMarker,
     windows: Query<Entity, With<PrimaryWindow>>,
@@ -711,14 +636,13 @@ fn track_maximised(
     };
     let now =
         bevy::winit::WINIT_WINDOWS.with_borrow(|w| w.get_window(entity).map(|w| w.is_maximized()));
-    if let Some(now) = now {
-        if chrome.maximised != now {
-            chrome.maximised = now;
-        }
+    if let Some(now) = now
+        && chrome.maximised != now
+    {
+        chrome.maximised = now;
     }
 }
 
-/// Keep the window state on disk, and bring a window back on screen when its monitor is gone.
 fn remember_window(
     time: Res<Time<Real>>,
     mut store: ResMut<WindowStore>,
@@ -744,7 +668,6 @@ fn remember_window(
         bevy::window::WindowPosition::At(p) => Some((p.x, p.y)),
         _ => None,
     };
-    // Once the monitors are known, a window that opened mostly off every one of them is brought to the primary.
     if !store.checked_monitors && !mons.is_empty() {
         store.checked_monitors = true;
         if let Some(p) = position {

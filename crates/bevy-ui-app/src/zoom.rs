@@ -1,12 +1,7 @@
 //! Interface zoom: Cmd or Ctrl with plus, minus and 0, Cmd or Ctrl with the mouse wheel, and the trackpad pinch.
 //!
-//! Zoom is a setting of the look (`LookSettings::zoom`), so it is saved with the other appearance choices and an app can set it from
-//! its own menu by writing `UiSettings`. This module is the input side: it turns keys, the wheel and the pinch into changes of that
-//! setting, and tells the app when it changed ([`ZoomChanged`]) so a view that has its own pixel grid (a terminal, a canvas) can
-//! resize itself.
-//!
-//! egui has a zoom of its own on the same keys (`zoom_with_keyboard`); it works by changing the context's zoom factor, which fights
-//! the plugin's scale factor, so the plugin turns it off.
+//! Zoom is a setting of the look (`LookSettings::zoom`), saved with the other appearance choices and applied directly to Bevy's
+//! native [`UiScale`] resource. [`ZoomChanged`] notifies views with their own pixel grid (a terminal, a canvas).
 
 use bevy::input::gestures::PinchGesture;
 use bevy::input::mouse::MouseWheel;
@@ -101,16 +96,10 @@ pub(crate) fn input(
     }
 }
 
-/// Put the zoom on the primary egui context. The window's own DPI scale is applied by bevy_egui on top, so a zoom of 1.25 on a 2x display
-/// is 2.5 device pixels per point.
-pub(crate) fn apply_to_context(
-    current: Res<crate::CurrentLook>,
-    mut contexts: Query<&mut bevy_egui::EguiContextSettings, With<bevy_egui::PrimaryEguiContext>>,
-) {
-    for mut s in &mut contexts {
-        if (s.scale_factor - current.look.zoom).abs() > 1e-4 {
-            s.scale_factor = current.look.zoom;
-        }
+/// Apply the active zoom factor to Bevy's native [`UiScale`] resource.
+pub(crate) fn apply_to_ui_scale(current: Res<crate::CurrentLook>, mut ui_scale: ResMut<UiScale>) {
+    if (ui_scale.0 - current.look.zoom).abs() > 1e-4_f32 {
+        ui_scale.0 = current.look.zoom;
     }
 }
 

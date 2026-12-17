@@ -129,7 +129,7 @@ pub fn system_accent(os: &OsValues, fallback: Rgb) -> Rgb {
 
 /// The value of `system-accent-fg`: white or black, whichever reaches 4.5:1 on `accent` (the rule of `button::ink_on`).
 pub fn system_accent_fg(accent: Rgb) -> Rgb {
-    bevy_ui_kit::button::ink_on(accent)
+    bevy_ui_kit::theme::ink_on(accent)
 }
 
 /// `#rrggbb` (or `rrggbb`) as a colour.

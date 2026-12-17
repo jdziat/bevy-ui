@@ -44,7 +44,7 @@ pub fn knobs_for(user: Option<&ResolvedUser>, glass_base: bool) -> LookKnobs {
         k.window_radius = v;
     }
     if let Some(v) = u.window.hairline_alpha {
-        k.hairline_alpha = v;
+        k.hairline_alpha = v as f32 / 255.0_f32;
     }
     let ma = &u.material;
     if let Some(v) = ma.ground_strength {

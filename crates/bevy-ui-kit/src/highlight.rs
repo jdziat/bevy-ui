@@ -9,8 +9,11 @@
 
 use std::ops::Range;
 
-use bevy_egui::egui::{self, Color32, FontId, TextFormat, text::LayoutJob};
+use bevy::prelude::*;
+use bevy::text::{TextColor, TextFont, TextSpan};
 use bevy_ui_core::tokens::{Rgb, Tokens};
+
+use crate::theme::{SurfaceKind, UiFonts, rgb, surface_node};
 
 /// The languages the highlighter knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1047,11 +1050,7 @@ fn diff_line(line: &str) -> Vec<Span> {
     }]
 }
 
-// ---- egui ----
-
-pub fn color32(c: Rgb) -> Color32 {
-    Color32::from_rgb(c[0], c[1], c[2])
-}
+// ---- native Bevy UI ----
 
 /// One run of text and the colour it is drawn in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1061,7 +1060,7 @@ pub struct Run {
     pub italic: bool,
 }
 
-/// The runs `layout_job` draws, so a test reads the colours the widget used. Line breaks are runs in the terminal text colour.
+/// The runs rendered for `src` under `t`. Line breaks are runs in the code text colour.
 pub fn runs(src: &str, lang: Option<Lang>, t: &Tokens) -> Vec<Run> {
     let lines: Vec<Vec<Span>> = match lang {
         Some(l) => highlight(l, src),
@@ -1095,20 +1094,53 @@ pub fn runs(src: &str, lang: Option<Lang>, t: &Tokens) -> Vec<Run> {
     out
 }
 
-/// A `LayoutJob` of `src` coloured for the theme, for painting or for a `Label`. The base colour is the terminal text colour.
-pub fn layout_job(src: &str, lang: Option<Lang>, t: &Tokens, font: FontId) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    for r in runs(src, lang, t) {
-        let mut fmt = TextFormat::simple(font.clone(), color32(r.color));
-        fmt.italics = r.italic;
-        job.append(&r.text, 0.0, fmt);
-    }
-    job
-}
-
-/// Paint nothing; a small helper so callers can size a code block from the same job.
-pub fn monospace(size: f32) -> FontId {
-    egui::FontId::monospace(size)
+/// Spawn a syntax-highlighted code block using native Bevy [`Text`] + [`TextSpan`] nodes.
+pub fn spawn_code_block(
+    parent: &mut ChildSpawnerCommands,
+    src: &str,
+    lang: Option<Lang>,
+    t: &Tokens,
+    fonts: &UiFonts,
+    font_size: f32,
+) -> Entity {
+    let spans = runs(src, lang, t);
+    let mono = fonts.mono.clone();
+    parent
+        .spawn(surface_node(
+            SurfaceKind::Code,
+            Node {
+                width: Val::Percent(100.0_f32),
+                padding: UiRect::all(Val::Px(10.0_f32)),
+                border: UiRect::all(Val::Px(1.0_f32)),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+        ))
+        .with_children(|p| {
+            let mut txt = p.spawn((
+                Text::default(),
+                TextFont {
+                    font: mono.clone(),
+                    font_size,
+                    ..default()
+                },
+                TextColor(rgb(t.code_text)),
+            ));
+            txt.with_children(|sp| {
+                for r in spans {
+                    sp.spawn((
+                        TextSpan::new(r.text),
+                        TextFont {
+                            font: mono.clone(),
+                            font_size,
+                            ..default()
+                        },
+                        TextColor(rgb(r.color)),
+                    ));
+                }
+            });
+        })
+        .id()
 }
 
 #[cfg(test)]

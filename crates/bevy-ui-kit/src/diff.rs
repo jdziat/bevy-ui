@@ -16,10 +16,9 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use bevy_egui::egui::{
-    self, Align, Align2, Color32, FontId, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke,
-    TextFormat, Ui, Vec2, WidgetInfo, WidgetType, accesskit, text::LayoutJob,
-};
+use crate::theme::{SurfaceKind, UiFonts, rgb, surface_node};
+use bevy::prelude::*;
+use bevy::text::{TextColor, TextFont, TextSpan};
 use bevy_ui_core::text::hidden;
 use bevy_ui_core::tokens::{Rgb, Tokens, type_scale};
 
@@ -831,28 +830,20 @@ pub fn marker_color(kind: LineKind, t: &Tokens) -> Rgb {
     }
 }
 
-fn c32(c: Rgb) -> Color32 {
-    Color32::from_rgb(c[0], c[1], c[2])
-}
-
-// ---- widget ----
+// ---- native Bevy UI widget ----
 
 #[derive(Debug, Clone)]
 pub struct DiffOptions {
-    /// Wrap long lines. Off: the diff scrolls sideways.
     pub wrap: bool,
     pub line_numbers: bool,
-    /// Colour code by the language of the file's extension.
     pub highlight: bool,
-    /// Mark the changed part of a replaced line.
     pub intra_line: bool,
-    /// Context lines kept beside a change when a long run folds.
     pub keep_context: usize,
 }
 
 impl Default for DiffOptions {
     fn default() -> Self {
-        DiffOptions {
+        Self {
             wrap: true,
             line_numbers: true,
             highlight: true,
@@ -862,590 +853,145 @@ impl Default for DiffOptions {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct DiffResponse {
-    /// The focusable header of each hunk, in order over all files.
-    pub hunk_ids: Vec<Id>,
-    /// The `(file, hunk)` that holds focus now.
-    pub focused_hunk: Option<(usize, usize)>,
-    /// Rows drawn this frame (rows outside the clip rect are laid out but not painted).
-    pub rows_painted: usize,
-}
-
-enum Row {
-    File(usize),
-    Hunk(usize, usize),
-    Line(usize, usize, usize),
-    Fold(usize, usize, Range<usize>),
-    Binary,
-    NoNewline,
-}
-
-const ROW_PAD: f32 = 3.0;
-/// The space between the diff's outline and its rows.
 pub const CONTAINER_PAD: f32 = bevy_ui_core::tokens::SPACING[0];
-const TARGET: f32 = 24.0;
 
-/// Draw the diff. `id_salt` must differ between diffs on one screen.
-pub fn show(
-    ui: &mut Ui,
-    id_salt: impl std::hash::Hash,
+/// Spawn a native Bevy UI diff view for `files` with syntax-highlighted added/removed rows and AccessKit labels.
+pub fn spawn_diff(
+    parent: &mut ChildSpawnerCommands,
     files: &[FileDiff],
     t: &Tokens,
+    fonts: &UiFonts,
     opts: &DiffOptions,
-) -> DiffResponse {
-    let base = ui.make_persistent_id(id_salt);
-    let ids_key = base.with("hunk-ids");
-    let scroll_key = base.with("scroll-to");
+) -> Entity {
+    let mono = fonts.mono.clone();
+    let palette = colors(t);
+    parent
+        .spawn(surface_node(
+            SurfaceKind::Code,
+            Node {
+                width: Val::Percent(100.0_f32),
+                padding: UiRect::all(Val::Px(CONTAINER_PAD)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(2.0_f32),
+                border: UiRect::all(Val::Px(1.0_f32)),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+        ))
+        .with_children(|root| {
+            for file in files {
+                let lang = opts
+                    .highlight
+                    .then(|| Lang::from_path(file.path()))
+                    .flatten();
+                root.spawn((
+                    Node {
+                        width: Val::Percent(100.0_f32),
+                        padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(4.0_f32)),
+                        ..default()
+                    },
+                    BackgroundColor(rgb(palette.file_fill)),
+                    children![(
+                        Text::new(format!("{} ({})", file.path(), file.summary())),
+                        TextFont {
+                            font: fonts.ui_semibold.clone(),
+                            font_size: type_scale::CAPTION,
+                            ..default()
+                        },
+                        TextColor(rgb(palette.file_text)),
+                    )],
+                ));
 
-    // The hunk ids of last frame say whether focus is in this diff, so `]` and `[` apply only here.
-    let prev_ids: Vec<Id> = ui.data(|d| d.get_temp(ids_key)).unwrap_or_default();
-    let focused = ui.memory(|m| m.focused());
-    let current = focused.and_then(|f| prev_ids.iter().position(|id| *id == f));
-    if current.is_some() {
-        let step = ui.input_mut(|i| {
-            if i.consume_key(Modifiers::NONE, Key::CloseBracket)
-                || i.consume_key(Modifiers::NONE, Key::N)
-            {
-                Some(Step::Next)
-            } else if i.consume_key(Modifiers::NONE, Key::OpenBracket)
-                || i.consume_key(Modifiers::NONE, Key::P)
-            {
-                Some(Step::Prev)
-            } else {
-                None
-            }
-        });
-        if let Some(step) = step
-            && let Some(target) = hunk_step(current, prev_ids.len(), step)
-        {
-            ui.memory_mut(|m| m.request_focus(prev_ids[target]));
-            ui.data_mut(|d| d.insert_temp(scroll_key, prev_ids[target]));
-        }
-    }
+                for hunk in &file.hunks {
+                    root.spawn((
+                        Node {
+                            width: Val::Percent(100.0_f32),
+                            padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(3.0_f32)),
+                            ..default()
+                        },
+                        BackgroundColor(rgb(palette.note_fill)),
+                        children![(
+                            Text::new(hunk.header()),
+                            TextFont {
+                                font: mono.clone(),
+                                font_size: type_scale::CAPTION,
+                                ..default()
+                            },
+                            TextColor(rgb(palette.note_text)),
+                        )],
+                    ));
 
-    let mut resp = DiffResponse::default();
-    let body = |ui: &mut Ui, resp: &mut DiffResponse| draw(ui, base, files, t, opts, resp);
-    // The container: the code surface in a 1 px outline (`highlight::outline`), the card radius, and a pad so no row's square
-    // corner reaches the round one.
-    let lines: usize = files
-        .iter()
-        .map(|f| f.hunks.iter().map(|h| h.lines.len()).sum::<usize>() + 1)
-        .sum();
-    egui::Frame::new()
-        .fill(c32(crate::markdown::code_surface(t)))
-        .stroke(Stroke::new(1.0, c32(highlight::outline(t))))
-        .corner_radius(highlight::block_radius(t, lines))
-        .inner_margin(CONTAINER_PAD)
-        .show(ui, |ui| {
-            if opts.wrap {
-                body(ui, &mut resp);
-            } else {
-                egui::ScrollArea::horizontal()
-                    .id_salt(base.with("x"))
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| body(ui, &mut resp));
-            }
-        });
-    ui.data_mut(|d| d.insert_temp(ids_key, resp.hunk_ids.clone()));
-    resp
-}
-
-fn draw(
-    ui: &mut Ui,
-    base: Id,
-    files: &[FileDiff],
-    t: &Tokens,
-    opts: &DiffOptions,
-    resp: &mut DiffResponse,
-) {
-    let cols = colors(t);
-    let font = FontId::monospace(type_scale::BODY);
-    let small = FontId::monospace(type_scale::CAPTION);
-    let char_w = ui
-        .painter()
-        .layout_no_wrap("0".into(), font.clone(), Color32::WHITE)
-        .size()
-        .x;
-    let max_no = files
-        .iter()
-        .flat_map(|f| f.hunks.iter())
-        .flat_map(|h| [h.old_start + h.old_len, h.new_start + h.new_len])
-        .max()
-        .unwrap_or(0);
-    let digits = max_no.max(99).to_string().len() as f32;
-    let num_w = if opts.line_numbers {
-        (digits + 1.0) * char_w
-    } else {
-        0.0
-    };
-    let gutter = num_w * 2.0 + char_w * 2.5;
-    let avail = ui.available_width();
-
-    // Plan the rows.
-    let mut rows: Vec<Row> = Vec::new();
-    for (fi, f) in files.iter().enumerate() {
-        rows.push(Row::File(fi));
-        if f.binary {
-            rows.push(Row::Binary);
-        }
-        for (hi, h) in f.hunks.iter().enumerate() {
-            rows.push(Row::Hunk(fi, hi));
-            let folds = fold_ranges(&h.lines, opts.keep_context);
-            let mut li = 0;
-            while li < h.lines.len() {
-                if let Some(r) = folds.iter().find(|r| r.start == li) {
-                    let open = ui
-                        .data(|d| d.get_temp::<bool>(base.with(("fold", fi, hi, r.start))))
-                        .unwrap_or(false);
-                    if open {
-                        for k in r.clone() {
-                            rows.push(Row::Line(fi, hi, k));
-                        }
-                    } else {
-                        rows.push(Row::Fold(fi, hi, r.clone()));
+                    let mut lex = State::Normal;
+                    for line in &hunk.lines {
+                        let bg = row_bg(line.kind, t);
+                        let shown = display_text(&line.text);
+                        let ax_label = format!("{} {}", line.kind.word(), shown);
+                        let num_prefix = if opts.line_numbers {
+                            let old_s = line
+                                .old_no
+                                .map_or_else(|| "    ".into(), |n| format!("{n:4}"));
+                            let new_s = line
+                                .new_no
+                                .map_or_else(|| "    ".into(), |n| format!("{n:4}"));
+                            format!("{old_s} {new_s} {} ", line.kind.marker())
+                        } else {
+                            format!("{} ", line.kind.marker())
+                        };
+                        let spans = match lang {
+                            Some(l) => highlight::highlight_line(l, &shown, &mut lex),
+                            None => vec![highlight::Span {
+                                range: 0..shown.len(),
+                                kind: TokenKind::Plain,
+                            }],
+                        };
+                        let mut row = root.spawn((
+                            Node {
+                                width: Val::Percent(100.0_f32),
+                                padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(1.0_f32)),
+                                ..default()
+                            },
+                            BackgroundColor(rgb(bg)),
+                            crate::a11y::ax_node(accesskit::Role::GenericContainer, ax_label),
+                        ));
+                        row.with_children(|r| {
+                            let mut txt = r.spawn((
+                                Text::default(),
+                                TextFont {
+                                    font: mono.clone(),
+                                    font_size: type_scale::CAPTION,
+                                    ..default()
+                                },
+                                TextColor(rgb(t.code_text)),
+                            ));
+                            txt.with_children(|sp| {
+                                sp.spawn((
+                                    TextSpan::new(num_prefix),
+                                    TextFont {
+                                        font: mono.clone(),
+                                        font_size: type_scale::CAPTION,
+                                        ..default()
+                                    },
+                                    TextColor(rgb(marker_color(line.kind, t))),
+                                ));
+                                for s in spans {
+                                    let col = highlight::color(s.kind, t);
+                                    sp.spawn((
+                                        TextSpan::new(shown[s.range].to_string()),
+                                        TextFont {
+                                            font: mono.clone(),
+                                            font_size: type_scale::CAPTION,
+                                            ..default()
+                                        },
+                                        TextColor(rgb(col)),
+                                    ));
+                                }
+                            });
+                        });
                     }
-                    li = r.end;
-                    continue;
                 }
-                rows.push(Row::Line(fi, hi, li));
-                if h.lines[li].no_newline {
-                    rows.push(Row::NoNewline);
-                }
-                li += 1;
-            }
-        }
-    }
-
-    // Lay out line text once: the galleys give the heights, and in unwrapped mode the widest line sets the width.
-    let text_w = if opts.wrap {
-        (avail - gutter - 8.0).max(char_w * 8.0)
-    } else {
-        f32::INFINITY
-    };
-    let marks: HashMap<(usize, usize), HashMap<usize, Range<usize>>> = if opts.intra_line {
-        files
-            .iter()
-            .enumerate()
-            .flat_map(|(fi, f)| {
-                f.hunks
-                    .iter()
-                    .enumerate()
-                    .map(move |(hi, h)| ((fi, hi), intra_marks(&h.lines)))
-            })
-            .collect()
-    } else {
-        HashMap::new()
-    };
-    let langs: Vec<Option<Lang>> = files
-        .iter()
-        .map(|f| {
-            if opts.highlight {
-                Lang::from_path(f.path())
-            } else {
-                None
             }
         })
-        .collect();
-
-    let mut galleys: Vec<Option<std::sync::Arc<egui::Galley>>> = Vec::with_capacity(rows.len());
-    let mut widest = 0.0f32;
-    for row in &rows {
-        let g = match row {
-            Row::Line(fi, hi, li) => {
-                let line = &files[*fi].hunks[*hi].lines[*li];
-                let job = line_job(
-                    line,
-                    langs[*fi],
-                    marks.get(&(*fi, *hi)).and_then(|m| m.get(li)),
-                    t,
-                    &font,
-                    text_w,
-                );
-                let g = ui.painter().layout_job(job);
-                widest = widest.max(g.size().x);
-                Some(g)
-            }
-            _ => None,
-        };
-        galleys.push(g);
-    }
-    let width = if opts.wrap {
-        avail
-    } else {
-        avail.max(gutter + widest + 16.0)
-    };
-
-    let scroll_key = base.with("scroll-to");
-    let scroll_to: Option<Id> = ui.data(|d| d.get_temp(scroll_key));
-    let clip = ui.clip_rect();
-    // Every row gets its AccessKit node while the diff is small; a huge one only builds nodes for what is on screen.
-    let everything = rows.len() <= 3000;
-    let spacing = ui.spacing().item_spacing;
-    ui.spacing_mut().item_spacing.y = 0.0;
-    let mut hunk_no = 0usize;
-    let hunk_total: usize = files.iter().map(|f| f.hunks.len()).sum();
-
-    for (row, galley) in rows.iter().zip(galleys) {
-        match row {
-            Row::File(fi) => {
-                let f = &files[*fi];
-                let title = display_text(&f.title());
-                let summary = f.summary();
-                let g = ui.painter().layout(
-                    format!("{title}    {summary}"),
-                    FontId::proportional(type_scale::BODY),
-                    c32(cols.file_text),
-                    if opts.wrap {
-                        (width - 16.0).max(40.0)
-                    } else {
-                        f32::INFINITY
-                    },
-                );
-                let h = (g.size().y + ROW_PAD * 4.0).max(TARGET);
-                let (rect, r) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
-                if ui.is_rect_visible(rect) {
-                    ui.painter().rect_filled(rect, 0.0, c32(cols.file_fill));
-                    ui.painter().galley(
-                        Pos2::new(rect.left() + 8.0, rect.center().y - g.size().y / 2.0),
-                        g,
-                        c32(cols.file_text),
-                    );
-                    ui.painter().hline(
-                        rect.x_range(),
-                        rect.bottom(),
-                        Stroke::new(1.0, c32(cols.rule)),
-                    );
-                    resp.rows_painted += 1;
-                }
-                set_node(
-                    ui,
-                    r.id,
-                    accesskit::Role::Heading,
-                    Some(2),
-                    format!("{title}, {summary}"),
-                );
-            }
-            Row::Binary => {
-                let (rect, r) = ui.allocate_exact_size(Vec2::new(width, TARGET), Sense::hover());
-                ui.painter().rect_filled(rect, 0.0, c32(cols.body));
-                ui.painter().text(
-                    Pos2::new(rect.left() + 8.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    "Binary file, not shown",
-                    small.clone(),
-                    c32(t.code_ansi[8]),
-                );
-                set_node(
-                    ui,
-                    r.id,
-                    accesskit::Role::Label,
-                    None,
-                    "Binary file, not shown".into(),
-                );
-            }
-            Row::NoNewline => {
-                let (rect, r) = ui.allocate_exact_size(Vec2::new(width, 18.0), Sense::hover());
-                ui.painter()
-                    .rect_filled(rect, 0.0, c32(crate::markdown::code_surface(t)));
-                ui.painter().text(
-                    Pos2::new(rect.left() + gutter, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    "No newline at end of file",
-                    small.clone(),
-                    c32(t.code_ansi[8]),
-                );
-                set_node(
-                    ui,
-                    r.id,
-                    accesskit::Role::Label,
-                    None,
-                    "No newline at end of file".into(),
-                );
-            }
-            Row::Hunk(fi, hi) => {
-                let h = &files[*fi].hunks[*hi];
-                let id = base.with(("hunk", *fi, *hi));
-                resp.hunk_ids.push(id);
-                let text = display_text(&h.header());
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(width, TARGET), Sense::hover());
-                // A header wider than the row is cut with an ellipsis at the column edge; the accessible name keeps all of it.
-                let shown = {
-                    let max_w = (rect.width() - 16.0).max(0.0);
-                    let painter = ui.painter();
-                    elide_to_width(&text, max_w, |s| {
-                        painter
-                            .layout_no_wrap(s.to_string(), font.clone(), Color32::WHITE)
-                            .size()
-                            .x
-                    })
-                };
-                let r = ui.interact(rect, id, Sense::click());
-                if scroll_to == Some(id) {
-                    r.scroll_to_me(Some(Align::Center));
-                    ui.data_mut(|d| d.remove::<Id>(scroll_key));
-                }
-                if r.has_focus() {
-                    resp.focused_hunk = Some((*fi, *hi));
-                }
-                let bg = if r.hovered() {
-                    cols.note_hover
-                } else {
-                    cols.note_fill
-                };
-                if ui.is_rect_visible(rect) {
-                    ui.painter().rect_filled(rect, 0.0, c32(bg));
-                    ui.painter().text(
-                        Pos2::new(rect.left() + 8.0, rect.center().y),
-                        Align2::LEFT_CENTER,
-                        &shown,
-                        font.clone(),
-                        c32(cols.note_text),
-                    );
-                    if r.has_focus() {
-                        if t.macos_glass {
-                            crate::button::paint_ring_on(
-                                ui.painter(),
-                                rect.shrink(1.0),
-                                t,
-                                egui::CornerRadius::ZERO,
-                            );
-                        } else {
-                            ui.painter().rect_stroke(
-                                rect.shrink(1.0),
-                                0.0,
-                                Stroke::new(2.0, c32(cols.ring)),
-                                egui::StrokeKind::Inside,
-                            );
-                        }
-                    }
-                    resp.rows_painted += 1;
-                }
-                hunk_no += 1;
-                let label = format!(
-                    "Hunk {hunk_no} of {hunk_total}, {text}, {} added, {} removed",
-                    h.added(),
-                    h.removed()
-                );
-                r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label.clone()));
-                set_node(ui, id, accesskit::Role::Heading, Some(3), label);
-            }
-            Row::Fold(fi, hi, range) => {
-                let n = range.len();
-                let id = base.with(("fold", *fi, *hi, range.start));
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(width, TARGET), Sense::hover());
-                let r = ui.interact(rect, id, Sense::click());
-                let text = format!("{n} unchanged lines");
-                let bg = if r.hovered() {
-                    cols.note_hover
-                } else {
-                    cols.note_fill
-                };
-                ui.painter().rect_filled(rect, 0.0, c32(bg));
-                ui.painter().text(
-                    Pos2::new(rect.left() + gutter, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    format!("{text}, show"),
-                    small.clone(),
-                    c32(cols.note_text),
-                );
-                if r.has_focus() {
-                    if t.macos_glass {
-                        crate::button::paint_ring_on(
-                            ui.painter(),
-                            rect.shrink(1.0),
-                            t,
-                            egui::CornerRadius::ZERO,
-                        );
-                    } else {
-                        ui.painter().rect_stroke(
-                            rect.shrink(1.0),
-                            0.0,
-                            Stroke::new(2.0, c32(cols.ring)),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
-                }
-                r.widget_info(|| {
-                    WidgetInfo::labeled(WidgetType::Button, true, format!("Show {text}"))
-                });
-                if r.clicked() || (r.has_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
-                    ui.data_mut(|d| d.insert_temp(id, true));
-                    ui.ctx().request_repaint();
-                }
-                resp.rows_painted += 1;
-            }
-            Row::Line(fi, hi, li) => {
-                let line = &files[*fi].hunks[*hi].lines[*li];
-                let Some(g) = galley else { continue };
-                let h = (g.size().y + ROW_PAD * 2.0).max(18.0);
-                let id = base.with(("line", *fi, *hi, *li));
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
-                let visible = rect.intersects(clip) || everything;
-                if rect.intersects(clip) {
-                    paint_line(
-                        ui,
-                        rect,
-                        line,
-                        g,
-                        t,
-                        &small,
-                        num_w,
-                        gutter,
-                        opts.line_numbers,
-                    );
-                    resp.rows_painted += 1;
-                }
-                if visible {
-                    let r = ui.interact(rect, id, Sense::hover());
-                    let shown = display_text(&line.text);
-                    let n = line.new_no.or(line.old_no).unwrap_or(0);
-                    let body = if shown.is_empty() {
-                        "blank line".to_string()
-                    } else {
-                        shown
-                    };
-                    let role = match line.kind {
-                        LineKind::Added => accesskit::Role::ContentInsertion,
-                        LineKind::Removed => accesskit::Role::ContentDeletion,
-                        LineKind::Context => accesskit::Role::Label,
-                    };
-                    set_node(
-                        ui,
-                        r.id,
-                        role,
-                        None,
-                        format!("{}, line {n}: {body}", line.kind.word()),
-                    );
-                }
-            }
-        }
-    }
-    ui.spacing_mut().item_spacing = spacing;
-}
-
-fn set_node(ui: &Ui, id: Id, role: accesskit::Role, level: Option<usize>, label: String) {
-    crate::a11y::publish(ui.ctx(), id, role, &label, |n| {
-        if let Some(l) = level {
-            n.set_level(l);
-        }
-    });
-}
-
-fn line_job(
-    line: &DiffLine,
-    lang: Option<Lang>,
-    mark: Option<&Range<usize>>,
-    t: &Tokens,
-    font: &FontId,
-    wrap_w: f32,
-) -> LayoutJob {
-    let text = display_text(&line.text);
-    // The mark range was computed on the raw text; map it through the same char-by-char substitution.
-    let mark = mark.map(|m| {
-        let map = |at: usize| display_text(&line.text[..at.min(line.text.len())]).len();
-        map(m.start)..map(m.end)
-    });
-    let spans = match lang {
-        Some(l) => highlight::highlight_line(l, &text, &mut State::Normal),
-        None => vec![highlight::Span {
-            range: 0..text.len(),
-            kind: TokenKind::Plain,
-        }],
-    };
-    let mut job = LayoutJob::default();
-    job.wrap.max_width = wrap_w;
-    job.wrap.break_anywhere = true;
-    let mark_fill = c32(mark_bg(line.kind, t));
-    for s in spans {
-        // Split a span at the edges of the mark.
-        let mut cuts = vec![s.range.start, s.range.end];
-        if let Some(m) = &mark {
-            for p in [m.start, m.end] {
-                if p > s.range.start && p < s.range.end && text.is_char_boundary(p) {
-                    cuts.push(p);
-                }
-            }
-        }
-        cuts.sort_unstable();
-        for w in cuts.windows(2) {
-            if w[0] == w[1] {
-                continue;
-            }
-            let mut fmt = TextFormat::simple(
-                font.clone(),
-                c32(line_ink(highlight::color(s.kind, t), line.kind, t)),
-            );
-            fmt.italics = s.kind == TokenKind::Comment;
-            if mark
-                .as_ref()
-                .is_some_and(|m| w[0] >= m.start && w[1] <= m.end)
-            {
-                fmt.background = mark_fill;
-            }
-            job.append(&text[w[0]..w[1]], 0.0, fmt);
-        }
-    }
-    if job.sections.is_empty() {
-        job.append("", 0.0, TextFormat::simple(font.clone(), c32(t.code_text)));
-    }
-    job
-}
-
-#[allow(clippy::too_many_arguments)]
-fn paint_line(
-    ui: &Ui,
-    rect: Rect,
-    line: &DiffLine,
-    galley: std::sync::Arc<egui::Galley>,
-    t: &Tokens,
-    small: &FontId,
-    num_w: f32,
-    gutter: f32,
-    numbers: bool,
-) {
-    let p = ui.painter();
-    p.rect_filled(rect, 0.0, c32(row_bg(line.kind, t)));
-    if t.macos_glass
-        && let Some(c) = glass_status(line.kind, t)
-    {
-        // A changed line wears a 3 px bar of its status colour on the left edge.
-        let bar = Rect::from_min_size(
-            rect.min,
-            Vec2::new(crate::markdown::GLASS_DIFF_GUTTER_W, rect.height()),
-        );
-        p.rect_filled(bar, 0.0, c32(c));
-        crate::button::record_control(ui.ctx(), "diff-gutter", bar);
-    }
-    let y = rect.top() + ROW_PAD;
-    let dim = c32(line_ink(t.code_ansi[8], line.kind, t));
-    if numbers {
-        let right = |n: Option<u32>, x: f32| {
-            if let Some(n) = n {
-                p.text(
-                    Pos2::new(x, rect.center().y),
-                    Align2::RIGHT_CENTER,
-                    n.to_string(),
-                    small.clone(),
-                    dim,
-                );
-            }
-        };
-        right(line.old_no, rect.left() + num_w - 4.0);
-        right(line.new_no, rect.left() + num_w * 2.0 - 4.0);
-    }
-    p.text(
-        Pos2::new(rect.left() + num_w * 2.0 + 2.0, y),
-        Align2::LEFT_TOP,
-        line.kind.marker(),
-        FontId::monospace(type_scale::BODY),
-        c32(line_ink(marker_color(line.kind, t), line.kind, t)),
-    );
-    p.galley(
-        Pos2::new(rect.left() + gutter, y),
-        galley,
-        c32(line_ink(t.code_text, line.kind, t)),
-    );
+        .id()
 }
 
 #[cfg(test)]
