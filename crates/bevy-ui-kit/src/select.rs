@@ -1,21 +1,32 @@
-//! Native Bevy 0.18 dropdown Select control with anchored option list and keyboard/pointer support.
+//! Native Bevy 0.18 dropdown Select control with OS-native chrome (GNOME borderless wash,
+//! macOS recessed pop-up button, Windows 11 ComboBox hairline, KDE Breeze frame) and root-level
+//! portal popup (escaping ancestor `Overflow::clip()` containers like `UiSettingsGroup`).
 
+use bevy::a11y::AccessibilityNode;
 use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::picking::events::{Click, Pointer};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{BorderRadius, InteractionDisabled};
+use bevy::ui::{
+    BorderRadius, BoxShadow, GlobalZIndex, InteractionDisabled, ShadowStyle, UiGlobalTransform,
+};
 use bevy::ui_widgets::{Activate, Button as CoreButton, ValueChange};
+use bevy::window::PrimaryWindow;
+use bevy_ui_core::tokens::Scheme;
 
 use crate::a11y::ax_button;
-use crate::focus::FocusRing;
+use crate::controls::{self, Size, fg_wash, windows_control_edge};
+use crate::focus::{FocusRing, FocusTrap, FocusTrapEscape};
 use crate::icons::{EM_SMALL, Icon, icon_node};
 use crate::theme::{
-    FontRole, SurfaceKind, TextRole, TextSizeRole, TokenColor, UiTheme, rgb, surface_node,
+    FontRole, SurfaceKind, TextRole, TextSizeRole, TokenColor, UiTheme, UiWindowActive, lerp_rgb,
+    rgb, surface_node,
 };
 
 /// State component on a [`UiSelect`] trigger entity.
 #[derive(Component, Clone, Debug)]
 pub struct UiSelectState {
+    pub label: String,
     pub options: Vec<String>,
     pub selected: usize,
     pub open: bool,
@@ -25,7 +36,33 @@ pub struct UiSelectState {
 struct SelectLabel(Entity);
 
 #[derive(Component, Clone, Copy, Debug)]
+struct SelectChevronBadge;
+
+#[derive(Component, Clone, Copy, Debug)]
+struct SelectChevronIcon;
+
+#[derive(Component, Clone, Copy, Debug)]
+struct SelectOptionInk {
+    row: Entity,
+    is_check: bool,
+}
+
+#[derive(Component, Clone, Copy, Debug)]
 struct SelectPopup(Entity);
+
+#[derive(Component, Clone, Copy, Debug)]
+struct SelectBackdrop {
+    popup: Entity,
+    select: Entity,
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+struct SelectPopupPanel {
+    anchor_left: f32,
+    anchor_top: f32,
+    anchor_bottom: f32,
+    min_width: f32,
+}
 
 #[derive(Component, Clone, Copy, Debug)]
 struct SelectOptionRow {
@@ -69,6 +106,12 @@ impl UiSelect {
 
     pub fn spawn_in(self, parent: &mut ChildSpawnerCommands) -> Entity {
         let current = self.options.get(self.selected).cloned().unwrap_or_default();
+        let mut ax = accesskit::Node::new(accesskit::Role::ComboBox);
+        ax.set_label(format!("{}: {}", self.label, current));
+        ax.set_expanded(false);
+        ax.add_action(accesskit::Action::Click);
+        ax.add_action(accesskit::Action::Focus);
+
         let mut cmd = parent.spawn((
             Node {
                 width: Val::Px(self.width),
@@ -86,10 +129,12 @@ impl UiSelect {
             Hovered::default(),
             TabIndex(0),
             FocusRing::new(),
-            ax_button(format!("{}: {}", self.label, current)),
+            AccessibilityNode::from(ax),
             BackgroundColor::default(),
             BorderColor::default(),
+            BoxShadow::default(),
             UiSelectState {
+                label: self.label,
                 options: self.options,
                 selected: self.selected,
                 open: false,
@@ -107,53 +152,206 @@ impl UiSelect {
                 TextColor::WHITE,
                 TextRole::body(),
             ));
-            p.spawn(icon_node(Icon::CaretUpDown, EM_SMALL, TokenColor::TextDim));
+            p.spawn((
+                SelectChevronBadge,
+                Node {
+                    width: Val::Px(18.0_f32),
+                    height: Val::Px(18.0_f32),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border_radius: BorderRadius::all(Val::Px(4.5_f32)),
+                    ..default()
+                },
+                BackgroundColor(Color::NONE),
+                children![(
+                    SelectChevronIcon,
+                    icon_node(Icon::CaretUpDown, 12.0_f32, TokenColor::TextDim),
+                )],
+            ));
         });
         select_entity
     }
 }
 
-/// Plugin managing select popup open/close and option picking.
+/// Plugin managing root-level select popups, click-outside & Escape dismissal, and option picking.
 pub struct SelectPlugin;
 
 impl Plugin for SelectPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_select_activate)
             .add_observer(on_select_option_activate)
-            .add_systems(PostUpdate, sync_select_visuals);
+            .add_observer(on_select_backdrop_click)
+            .add_observer(on_select_escape)
+            .add_systems(
+                PostUpdate,
+                (
+                    sync_select_visuals.before(crate::theme::ThemeSyncSet),
+                    clamp_select_popups,
+                )
+                    .in_set(crate::UiStyleSet),
+            );
+    }
+}
+
+fn close_all_popups(
+    popups: &Query<(Entity, &SelectPopup)>,
+    selects: &mut Query<(
+        &mut UiSelectState,
+        Option<&UiGlobalTransform>,
+        Option<&ComputedNode>,
+    )>,
+    commands: &mut Commands,
+) {
+    for (pe, p) in popups.iter() {
+        commands.entity(pe).despawn();
+        if let Ok((mut other, ..)) = selects.get_mut(p.0) {
+            other.open = false;
+        }
+    }
+}
+
+fn on_select_escape(
+    esc: On<FocusTrapEscape>,
+    popups: Query<&SelectPopup>,
+    mut selects: Query<&mut UiSelectState>,
+    mut commands: Commands,
+) {
+    if let Ok(p) = popups.get(esc.entity) {
+        if let Ok(mut st) = selects.get_mut(p.0) {
+            st.open = false;
+        }
+        commands.entity(esc.entity).despawn();
+    }
+}
+
+fn on_select_backdrop_click(
+    click: On<Pointer<Click>>,
+    backdrops: Query<&SelectBackdrop>,
+    mut selects: Query<&mut UiSelectState>,
+    mut commands: Commands,
+) {
+    if let Ok(b) = backdrops.get(click.entity) {
+        if let Ok(mut st) = selects.get_mut(b.select) {
+            st.open = false;
+        }
+        commands.entity(b.popup).despawn();
     }
 }
 
 fn on_select_activate(
     activate: On<Activate>,
-    mut selects: Query<&mut UiSelectState>,
+    mut selects: Query<(
+        &mut UiSelectState,
+        Option<&UiGlobalTransform>,
+        Option<&ComputedNode>,
+    )>,
     popups: Query<(Entity, &SelectPopup)>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Option<Res<UiScale>>,
     mut commands: Commands,
 ) {
-    let Ok(mut st) = selects.get_mut(activate.entity) else {
+    let was_open = selects
+        .get(activate.entity)
+        .map(|(st, ..)| st.open)
+        .unwrap_or(false);
+    if selects.get(activate.entity).is_err() {
+        return;
+    }
+
+    // Always close any open select popup (including this one if toggling closed).
+    close_all_popups(&popups, &mut selects, &mut commands);
+
+    if was_open {
+        return;
+    }
+
+    let Ok((mut st, xform, computed)) = selects.get_mut(activate.entity) else {
         return;
     };
-    st.open = !st.open;
-    for (pe, p) in &popups {
-        if p.0 == activate.entity {
-            commands.entity(pe).despawn();
-        }
-    }
-    if st.open {
-        let options = st.options.clone();
-        let selected = st.selected;
-        let select = activate.entity;
-        commands.entity(select).with_children(|p| {
-            p.spawn((
-                SelectPopup(select),
-                GlobalZIndex(200),
+    st.open = true;
+    let options = st.options.clone();
+    let selected = st.selected;
+    let select = activate.entity;
+
+    let (anchor_left, anchor_top, anchor_bottom, min_width) =
+        if let (Some(xf), Some(cn)) = (xform, computed) {
+            let inv = cn.inverse_scale_factor();
+            let size = cn.size() * inv;
+            let center = xf.translation * inv;
+            let left = (center.x - size.x * 0.5_f32).max(8.0_f32);
+            let top = (center.y - size.y * 0.5_f32).max(8.0_f32);
+            let bottom = center.y + size.y * 0.5_f32 + 4.0_f32;
+            (left, top, bottom, size.x.max(160.0_f32))
+        } else {
+            (16.0_f32, 16.0_f32, 52.0_f32, 220.0_f32)
+        };
+
+    let (initial_left, initial_top) = if let Ok(win) = windows.single() {
+        let scale = ui_scale
+            .as_deref()
+            .map(|s| s.0.max(0.1_f32))
+            .unwrap_or(1.0_f32);
+        let vw = win.width() / scale;
+        let vh = win.height() / scale;
+        let est_h = (options.len() as f32 * 28.0_f32 + 12.0_f32).min(vh - 16.0_f32);
+        let left = anchor_left.clamp(8.0_f32, (vw - min_width - 8.0_f32).max(8.0_f32));
+        let top = if anchor_bottom + est_h <= vh - 8.0_f32 {
+            anchor_bottom
+        } else {
+            (anchor_top - est_h - 4.0_f32).max(8.0_f32)
+        };
+        (left, top)
+    } else {
+        (anchor_left, anchor_bottom)
+    };
+
+    // Spawn root-level portal overlay so ancestor Overflow::clip() (e.g. UiSettingsGroup) never clips it.
+    let mut overlay = commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(0.0_f32),
+            left: Val::Px(0.0_f32),
+            width: Val::Percent(100.0_f32),
+            height: Val::Percent(100.0_f32),
+            ..default()
+        },
+        GlobalZIndex(240),
+        SelectPopup(select),
+        FocusTrap::modal(Some(select)),
+    ));
+    let popup_id = overlay.id();
+    overlay.with_children(|layer| {
+        layer.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(0.0_f32),
+                left: Val::Px(0.0_f32),
+                width: Val::Percent(100.0_f32),
+                height: Val::Percent(100.0_f32),
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            SelectBackdrop {
+                popup: popup_id,
+                select,
+            },
+        ));
+
+        layer
+            .spawn((
+                SelectPopupPanel {
+                    anchor_left,
+                    anchor_top,
+                    anchor_bottom,
+                    min_width,
+                },
                 surface_node(
                     SurfaceKind::Popover,
                     Node {
                         position_type: PositionType::Absolute,
-                        top: Val::Px(34.0_f32),
-                        left: Val::Px(0.0_f32),
-                        min_width: Val::Percent(100.0_f32),
+                        top: Val::Px(initial_top),
+                        left: Val::Px(initial_left),
+                        min_width: Val::Px(min_width),
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::all(Val::Px(4.0_f32)),
                         row_gap: Val::Px(2.0_f32),
@@ -165,13 +363,14 @@ fn on_select_activate(
             .with_children(|menu| {
                 for (index, label) in options.into_iter().enumerate() {
                     let is_sel = index == selected;
-                    menu.spawn((
+                    let mut row_cmd = menu.spawn((
                         Node {
                             width: Val::Percent(100.0_f32),
-                            min_height: Val::Px(28.0_f32),
-                            padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(4.0_f32)),
-                            justify_content: JustifyContent::SpaceBetween,
+                            min_height: Val::Px(26.0_f32),
+                            padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(3.0_f32)),
+                            justify_content: JustifyContent::FlexStart,
                             align_items: AlignItems::Center,
+                            column_gap: Val::Px(6.0_f32),
                             border_radius: BorderRadius::all(Val::Px(5.0_f32)),
                             ..default()
                         },
@@ -182,9 +381,33 @@ fn on_select_activate(
                         FocusRing::inset(),
                         ax_button(&label),
                         BackgroundColor::default(),
-                    ))
-                    .with_children(|row| {
+                    ));
+                    let row_id = row_cmd.id();
+                    row_cmd.with_children(|row| {
+                        // Dedicated left checkmark column (authentic macOS NSPopUpButton / NSMenu).
+                        row.spawn(Node {
+                            width: Val::Px(14.0_f32),
+                            height: Val::Px(14.0_f32),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        })
+                        .with_children(|slot| {
+                            if is_sel {
+                                slot.spawn((
+                                    SelectOptionInk {
+                                        row: row_id,
+                                        is_check: true,
+                                    },
+                                    icon_node(Icon::Check, EM_SMALL, TokenColor::Accent),
+                                ));
+                            }
+                        });
                         row.spawn((
+                            SelectOptionInk {
+                                row: row_id,
+                                is_check: false,
+                            },
                             Text::new(label),
                             TextFont::default(),
                             TextColor::WHITE,
@@ -198,13 +421,45 @@ fn on_select_activate(
                                 },
                             },
                         ));
-                        if is_sel {
-                            row.spawn(icon_node(Icon::Check, EM_SMALL, TokenColor::Accent));
-                        }
                     });
                 }
             });
-        });
+    });
+}
+
+fn clamp_select_popups(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Option<Res<UiScale>>,
+    mut panels: Query<(&SelectPopupPanel, Ref<ComputedNode>, &mut Node)>,
+) {
+    let Ok(win) = windows.single() else { return };
+    let scale = ui_scale
+        .as_deref()
+        .map(|s| s.0.max(0.1_f32))
+        .unwrap_or(1.0_f32);
+    let vw = win.width() / scale;
+    let vh = win.height() / scale;
+    for (p, computed, mut node) in &mut panels {
+        if !computed.is_changed() {
+            continue;
+        }
+        let inv = computed.inverse_scale_factor();
+        let pw = (computed.size().x * inv).max(p.min_width);
+        let ph = computed.size().y * inv;
+        let left = p
+            .anchor_left
+            .clamp(8.0_f32, (vw - pw - 8.0_f32).max(8.0_f32));
+        let top = if p.anchor_bottom + ph <= vh - 8.0_f32 {
+            p.anchor_bottom
+        } else {
+            (p.anchor_top - ph - 4.0_f32).clamp(8.0_f32, (vh - ph - 8.0_f32).max(8.0_f32))
+        };
+        if node.left != Val::Px(left) {
+            node.left = Val::Px(left);
+        }
+        if node.top != Val::Px(top) {
+            node.top = Val::Px(top);
+        }
     }
 }
 
@@ -233,34 +488,237 @@ fn on_select_option_activate(
     }
 }
 
-type SelectRowFilter = (With<SelectOptionRow>, Without<UiSelectState>);
+type SelectRowFilter = (
+    With<SelectOptionRow>,
+    Without<UiSelectState>,
+    Without<SelectChevronBadge>,
+);
 
+type SelectTriggerQuery<'a> = (
+    Ref<'a, UiSelectState>,
+    Ref<'a, Hovered>,
+    &'a mut BackgroundColor,
+    &'a mut BorderColor,
+    &'a mut Node,
+    Option<&'a mut BoxShadow>,
+    &'a mut AccessibilityNode,
+);
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn sync_select_visuals(
     theme: Res<UiTheme>,
-    mut selects: Query<(
-        &UiSelectState,
-        &Hovered,
-        &mut BackgroundColor,
-        &mut BorderColor,
-    )>,
+    window_active: Option<Res<UiWindowActive>>,
+    mut selects: Query<
+        SelectTriggerQuery<'_>,
+        (Without<SelectChevronBadge>, Without<SelectOptionRow>),
+    >,
+    mut badges: Query<
+        (Ref<SelectChevronBadge>, &mut BackgroundColor),
+        (Without<UiSelectState>, Without<SelectOptionRow>),
+    >,
+    mut chevron_icons: Query<(Ref<SelectChevronIcon>, &mut TextRole), Without<SelectOptionInk>>,
     mut labels: Query<(&SelectLabel, &mut Text)>,
-    mut rows: Query<(&Hovered, &mut BackgroundColor), SelectRowFilter>,
+    mut rows: Query<(Ref<Hovered>, &mut BackgroundColor), SelectRowFilter>,
+    mut row_inks: Query<(Ref<SelectOptionInk>, &mut TextRole), Without<SelectChevronIcon>>,
 ) {
+    let theme_changed = theme.is_changed();
+    let active_changed = window_active.as_ref().is_some_and(|w| w.is_changed());
+    let is_active = window_active.as_ref().is_none_or(|w| w.0);
     let t = theme.tokens();
-    for (st, hovered, mut bg, mut border) in &mut selects {
-        bg.0 = if hovered.get() || st.open {
-            rgb(t.hover)
+    let dark = t.scheme != Scheme::Light;
+    let m = controls::control_metrics(t, theme.look.text_scale, Size::Regular);
+
+    for (st, hovered, mut bg, mut border, mut node, shadow, mut ax) in &mut selects {
+        if !theme_changed && !active_changed && !st.is_changed() && !hovered.is_changed() {
+            continue;
+        }
+        let mh = Val::Px(m.height);
+        if node.min_height != mh {
+            node.min_height = mh;
+        }
+        if t.gnome_flat {
+            let rad = BorderRadius::all(Val::Px(9.0_f32));
+            if node.border_radius != rad {
+                node.border_radius = rad;
+            }
+            if node.border != UiRect::ZERO {
+                node.border = UiRect::ZERO;
+            }
+            *border = BorderColor::all(Color::NONE);
+            let a = if st.open {
+                0.20_f32
+            } else if hovered.get() {
+                0.15_f32
+            } else {
+                0.10_f32
+            };
+            bg.0 = rgb(fg_wash(t, t.app_bg, a));
+            if let Some(mut sh) = shadow {
+                sh.0.clear();
+            }
+        } else if t.windows_fluent {
+            let rad = BorderRadius::all(Val::Px(4.0_f32));
+            if node.border_radius != rad {
+                node.border_radius = rad;
+            }
+            let b = UiRect::all(Val::Px(1.0_f32));
+            if node.border != b {
+                node.border = b;
+            }
+            *border = BorderColor::all(if st.open {
+                rgb(t.accent)
+            } else {
+                rgb(windows_control_edge(t))
+            });
+            bg.0 = rgb(if hovered.get() || st.open {
+                t.hover
+            } else {
+                t.input
+            });
+            if let Some(mut sh) = shadow {
+                sh.0.clear();
+            }
+        } else if t.kde_flat {
+            let rad = BorderRadius::all(Val::Px(5.0_f32));
+            if node.border_radius != rad {
+                node.border_radius = rad;
+            }
+            let b = UiRect::all(Val::Px(1.0_f32));
+            if node.border != b {
+                node.border = b;
+            }
+            *border = BorderColor::all(if st.open || hovered.get() {
+                rgb(t.accent)
+            } else {
+                rgb(t.line)
+            });
+            bg.0 = rgb(if hovered.get() || st.open {
+                lerp_rgb(t.card, t.accent, 0.10_f32)
+            } else {
+                t.card
+            });
+            if let Some(mut sh) = shadow {
+                sh.0.clear();
+            }
+        } else if t.is_macos_family() {
+            // AppKit NSPopUpButton: crisp raised bezel + right padding tucked around blue chevron badge.
+            let rad =
+                BorderRadius::all(Val::Px(if t.glass_material { 999.0_f32 } else { 6.0_f32 }));
+            if node.border_radius != rad {
+                node.border_radius = rad;
+            }
+            let pad = UiRect {
+                left: Val::Px(10.0_f32),
+                right: Val::Px(4.0_f32),
+                top: Val::Px(3.0_f32),
+                bottom: Val::Px(3.0_f32),
+            };
+            if node.padding != pad {
+                node.padding = pad;
+            }
+            let b = UiRect::all(Val::Px(1.0_f32));
+            if node.border != b {
+                node.border = b;
+            }
+            *border = BorderColor::all(if dark {
+                Color::srgba(1.0_f32, 1.0_f32, 1.0_f32, 0.13_f32)
+            } else {
+                Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.14_f32)
+            });
+            let base = if dark {
+                [0x3c, 0x3c, 0x40]
+            } else {
+                [255, 255, 255]
+            };
+            bg.0 = rgb(if hovered.get() || st.open {
+                lerp_rgb(base, t.text, if dark { 0.08_f32 } else { 0.05_f32 })
+            } else {
+                base
+            });
+            if let Some(mut sh) = shadow {
+                let want = BoxShadow(vec![ShadowStyle {
+                    color: Color::srgba(
+                        0.0_f32,
+                        0.0_f32,
+                        0.0_f32,
+                        if dark { 0.26_f32 } else { 0.12_f32 },
+                    ),
+                    x_offset: Val::Px(0.0_f32),
+                    y_offset: Val::Px(0.75_f32),
+                    spread_radius: Val::Px(0.0_f32),
+                    blur_radius: Val::Px(1.75_f32),
+                }]);
+                if *sh != want {
+                    *sh = want;
+                }
+            }
         } else {
-            rgb(t.input)
+            let rad = BorderRadius::all(Val::Px(t.r_control));
+            if node.border_radius != rad {
+                node.border_radius = rad;
+            }
+            let b = UiRect::all(Val::Px(1.0_f32));
+            if node.border != b {
+                node.border = b;
+            }
+            bg.0 = if hovered.get() || st.open {
+                rgb(t.hover)
+            } else {
+                rgb(t.input)
+            };
+            *border = BorderColor::all(if st.open {
+                rgb(t.accent)
+            } else {
+                rgb(t.border)
+            });
+            if let Some(mut sh) = shadow {
+                sh.0.clear();
+            }
+        }
+        if st.is_changed() {
+            let current = st
+                .options
+                .get(st.selected)
+                .map(String::as_str)
+                .unwrap_or("");
+            ax.set_label(format!("{}: {}", st.label, current));
+            ax.set_expanded(st.open);
+        }
+    }
+    for (badge, mut bbg) in &mut badges {
+        if !theme_changed && !active_changed && !badge.is_changed() {
+            continue;
+        }
+        bbg.0 = if t.is_macos_family() {
+            if is_active {
+                rgb(t.accent)
+            } else {
+                rgb(if dark {
+                    [0x50, 0x50, 0x55]
+                } else {
+                    [0xc7, 0xc7, 0xcc]
+                })
+            }
+        } else {
+            Color::NONE
         };
-        *border = BorderColor::all(if st.open {
-            rgb(t.accent)
+    }
+    for (icon, mut role) in &mut chevron_icons {
+        if !theme_changed && !active_changed && !icon.is_changed() {
+            continue;
+        }
+        let want = if t.is_macos_family() && is_active {
+            TokenColor::OnAccent
         } else {
-            rgb(t.border)
-        });
+            TokenColor::TextDim
+        };
+        if role.color != want {
+            role.color = want;
+        }
     }
     for (lbl, mut text) in &mut labels {
         if let Ok((st, ..)) = selects.get(lbl.0)
+            && st.is_changed()
             && let Some(val) = st.options.get(st.selected)
             && text.0 != *val
         {
@@ -268,10 +726,39 @@ fn sync_select_visuals(
         }
     }
     for (hovered, mut bg) in &mut rows {
+        if !theme_changed && !hovered.is_changed() {
+            continue;
+        }
         bg.0 = if hovered.get() {
-            rgb(t.hover)
+            if t.is_macos_family() {
+                rgb(t.accent)
+            } else {
+                rgb(t.hover)
+            }
         } else {
             Color::NONE
         };
+    }
+    for (ink, mut role) in &mut row_inks {
+        let Ok((hovered, _)) = rows.get(ink.row) else {
+            continue;
+        };
+        if !theme_changed && !hovered.is_changed() && !ink.is_changed() {
+            continue;
+        }
+        let want = if hovered.get() && t.is_macos_family() {
+            TokenColor::OnAccent
+        } else if ink.is_check {
+            if t.is_macos_family() {
+                TokenColor::Text
+            } else {
+                TokenColor::Accent
+            }
+        } else {
+            TokenColor::Text
+        };
+        if role.color != want {
+            role.color = want;
+        }
     }
 }

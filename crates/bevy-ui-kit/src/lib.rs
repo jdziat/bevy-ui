@@ -9,6 +9,8 @@ pub mod a11y;
 pub mod button;
 pub mod card;
 pub mod chip;
+pub mod controls;
+pub mod data_view;
 pub mod dialog;
 pub mod diff;
 pub mod disclosure;
@@ -18,19 +20,23 @@ pub mod field;
 pub mod focus;
 pub mod highlight;
 pub mod icons;
+pub mod keysheet;
 pub mod list;
 pub mod markdown;
 pub mod menu;
 pub mod meter;
 pub mod motion;
 pub mod palette;
+pub mod popover;
 pub mod scroll;
 pub mod select;
+pub mod settings;
 pub mod sheet;
 pub mod sidebar;
 pub mod slider;
 pub mod split;
 pub mod stat;
+pub mod status_strip;
 pub mod tabs;
 pub mod testing;
 pub mod theme;
@@ -40,6 +46,12 @@ pub mod toolbar;
 pub mod virtual_list;
 
 pub mod sysfonts;
+
+/// System set in [`PostUpdate`] containing all widget visual synchronization systems.
+/// [`focus::FocusPlugin`] runs its two-tone focus ring pass `.after(UiStyleSet)` so widget
+/// shadow updates never overwrite accessible focus halos.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct UiStyleSet;
 
 /// Registers all native `bevy-ui-kit` styling, interaction, focus, accessibility, and overlay systems.
 pub struct BevyUiKitPlugin;
@@ -73,6 +85,14 @@ impl Plugin for BevyUiKitPlugin {
             palette::PalettePlugin,
             menu::MenuPlugin,
             list::ListPlugin,
+        ))
+        .add_plugins((
+            controls::ControlsPlugin,
+            popover::PopoverPlugin,
+            status_strip::StatusStripPlugin,
+            settings::SettingsPlugin,
+            keysheet::KeySheetPlugin,
+            data_view::DataViewPlugin,
         ));
     }
 }

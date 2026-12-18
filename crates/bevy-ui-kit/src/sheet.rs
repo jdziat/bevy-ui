@@ -18,6 +18,9 @@ pub struct SheetClosed {
 }
 
 #[derive(Component, Clone, Copy, Debug)]
+struct SheetRoot;
+
+#[derive(Component, Clone, Copy, Debug)]
 struct SheetCloseButton(Entity);
 
 /// Side slide-over sheet overlay.
@@ -58,6 +61,7 @@ impl UiSheet {
             },
             GlobalZIndex(280),
             BackgroundColor(Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.42_f32)),
+            SheetRoot,
             FocusTrap::modal(previous_focus),
             ax_node(accesskit::Role::Dialog, &self.title),
         ));
@@ -126,6 +130,12 @@ fn on_sheet_close(activate: On<Activate>, btns: Query<&SheetCloseButton>, mut co
     }
 }
 
-fn on_sheet_escape(esc: On<FocusTrapEscape>, mut commands: Commands) {
-    commands.trigger(SheetClosed { entity: esc.entity });
+fn on_sheet_escape(
+    esc: On<FocusTrapEscape>,
+    sheets: Query<(), With<SheetRoot>>,
+    mut commands: Commands,
+) {
+    if sheets.contains(esc.entity) {
+        commands.trigger(SheetClosed { entity: esc.entity });
+    }
 }

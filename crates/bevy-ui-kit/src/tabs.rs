@@ -1,15 +1,23 @@
-//! Native Bevy 0.18 TabStrip with active accent underline, busy indicator, closable tabs, and `+` button.
+//! Native Bevy 0.18 TabStrip with OS-authentic per-skin visuals:
+//! - **macOS**: raised capsule/rounded tab with soft elevation and no underline
+//! - **GNOME**: AdwTabBar filled pill (radius 9) and no underline
+//! - **Windows 11**: TabView top-rounded attached card tab and no underline
+//! - **KDE Plasma 6**: Breeze tab with 3 px accent underline sitting on the bar border
 
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::BorderRadius;
+use bevy::ui::{BorderRadius, BoxShadow, ShadowStyle};
 use bevy::ui_widgets::{Activate, Button as CoreButton, ValueChange};
+use bevy_ui_core::tokens::Scheme;
 
 use crate::a11y::{ax_button, ax_node};
+use crate::controls::fg_wash;
 use crate::focus::FocusRing;
 use crate::icons::{EM_SMALL, Icon, icon_node};
-use crate::theme::{BgRole, FontRole, TextRole, TextSizeRole, TokenColor, UiTheme, rgb};
+use crate::theme::{
+    BgRole, FontRole, TextRole, TextSizeRole, TokenColor, UiTheme, lerp_rgb, rgb, rim_color,
+};
 
 /// One tab in a [`UiTabStrip`].
 #[derive(Clone, Debug)]
@@ -69,6 +77,12 @@ pub struct TabAddRequested {
 
 #[derive(Component, Clone, Copy, Debug)]
 struct TabButton {
+    strip: Entity,
+    id: u64,
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+struct TabLabel {
     strip: Entity,
     id: u64,
 }
@@ -158,6 +172,7 @@ impl UiTabStrip {
                             padding: UiRect::axes(Val::Px(10.0_f32), Val::Px(0.0_f32)),
                             flex_direction: FlexDirection::Column,
                             justify_content: JustifyContent::SpaceBetween,
+                            border: UiRect::ZERO,
                             border_radius: BorderRadius::top(Val::Px(6.0_f32)),
                             ..default()
                         },
@@ -167,6 +182,8 @@ impl UiTabStrip {
                         FocusRing::inset(),
                         bevy::a11y::AccessibilityNode::from(ax),
                         BackgroundColor::default(),
+                        BorderColor::default(),
+                        BoxShadow::default(),
                     ))
                     .with_children(|tab| {
                         tab.spawn(Node {
@@ -192,6 +209,7 @@ impl UiTabStrip {
                                 inner.spawn(icon_node(ic, EM_SMALL, TokenColor::TextDim));
                             }
                             inner.spawn((
+                                TabLabel { strip, id: tab_id },
                                 Text::new(item.label),
                                 TextFont::default(),
                                 TextColor::WHITE,
@@ -213,8 +231,8 @@ impl UiTabStrip {
                                 inner.spawn((
                                     TabCloseButton { strip, id: tab_id },
                                     Node {
-                                        width: Val::Px(18.0_f32),
-                                        height: Val::Px(18.0_f32),
+                                        width: Val::Px(24.0_f32),
+                                        height: Val::Px(24.0_f32),
                                         justify_content: JustifyContent::Center,
                                         align_items: AlignItems::Center,
                                         border_radius: BorderRadius::all(Val::Px(4.0_f32)),
@@ -222,6 +240,8 @@ impl UiTabStrip {
                                     },
                                     CoreButton,
                                     Hovered::default(),
+                                    TabIndex(0),
+                                    FocusRing::inset(),
                                     ax_button("Close tab"),
                                     BackgroundColor::default(),
                                     children![icon_node(
@@ -272,7 +292,7 @@ impl UiTabStrip {
     }
 }
 
-/// Plugin handling tab selection, closing, adding, and active underline styling.
+/// Plugin handling tab selection, closing, adding, and OS-native active tab styling.
 pub struct TabsPlugin;
 
 impl Plugin for TabsPlugin {
@@ -280,7 +300,12 @@ impl Plugin for TabsPlugin {
         app.add_observer(on_tab_activate)
             .add_observer(on_tab_close_activate)
             .add_observer(on_tab_add_activate)
-            .add_systems(PostUpdate, sync_tabs);
+            .add_systems(
+                PostUpdate,
+                sync_tabs
+                    .before(crate::theme::ThemeSyncSet)
+                    .in_set(crate::UiStyleSet),
+            );
     }
 }
 
@@ -321,23 +346,191 @@ fn on_tab_add_activate(activate: On<Activate>, adds: Query<&TabAddButton>, mut c
     }
 }
 
+type TabButtonMut<'a> = (
+    Ref<'a, TabButton>,
+    Ref<'a, Hovered>,
+    &'a mut BackgroundColor,
+    &'a mut BorderColor,
+    &'a mut Node,
+    &'a mut BoxShadow,
+    &'a mut bevy::a11y::AccessibilityNode,
+);
+
+#[allow(clippy::type_complexity)]
 fn sync_tabs(
     theme: Res<UiTheme>,
-    strips: Query<&UiTabStripState>,
-    mut buttons: Query<(&TabButton, &Hovered, &mut BackgroundColor)>,
-    mut underlines: Query<(&TabUnderline, &mut BackgroundColor), Without<TabButton>>,
+    strips: Query<Ref<UiTabStripState>>,
+    mut buttons: Query<TabButtonMut<'_>, Without<TabUnderline>>,
+    mut underlines: Query<(Ref<TabUnderline>, &mut Node, &mut BackgroundColor), Without<TabButton>>,
+    mut labels: Query<(Ref<TabLabel>, &mut TextRole)>,
 ) {
+    let theme_changed = theme.is_changed();
     let t = theme.tokens();
-    for (btn, hovered, mut bg) in &mut buttons {
-        bg.0 = if hovered.get() {
-            rgb(t.hover)
+    let dark = t.scheme != Scheme::Light;
+
+    for (btn, hovered, mut bg, mut border, mut node, mut shadow, mut ax) in &mut buttons {
+        let strip_ref = strips.get(btn.strip).ok();
+        let strip_changed = strip_ref.as_ref().is_some_and(|s| s.is_changed());
+        if !theme_changed && !strip_changed && !hovered.is_changed() && !btn.is_changed() {
+            continue;
+        }
+        let active = strip_ref.is_some_and(|s| s.active == Some(btn.id));
+        if strip_changed || btn.is_changed() {
+            ax.set_selected(active);
+        }
+        if t.gnome_flat {
+            // GNOME AdwTabBar: rounded pill fill, no underline.
+            let rad = BorderRadius::all(Val::Px(9.0_f32));
+            if node.border_radius != rad {
+                node.border_radius = rad;
+            }
+            if node.border != UiRect::ZERO {
+                node.border = UiRect::ZERO;
+            }
+            *border = BorderColor::all(Color::NONE);
+            if !shadow.0.is_empty() {
+                shadow.0.clear();
+            }
+            bg.0 = if active {
+                rgb(fg_wash(t, t.app_bg, 0.11_f32))
+            } else if hovered.get() {
+                rgb(fg_wash(t, t.app_bg, 0.06_f32))
+            } else {
+                Color::NONE
+            };
+        } else if t.windows_fluent {
+            // Windows 11 TabView: attached top-rounded card tab, no underline.
+            let rad = BorderRadius::top(Val::Px(6.0_f32));
+            if node.border_radius != rad {
+                node.border_radius = rad;
+            }
+            if !shadow.0.is_empty() {
+                shadow.0.clear();
+            }
+            if active {
+                bg.0 = rgb(t.card);
+                let b = UiRect {
+                    left: Val::Px(1.0_f32),
+                    right: Val::Px(1.0_f32),
+                    top: Val::Px(1.0_f32),
+                    bottom: Val::Px(0.0_f32),
+                };
+                if node.border != b {
+                    node.border = b;
+                }
+                *border = BorderColor::all(rgb(t.line));
+            } else {
+                if node.border != UiRect::ZERO {
+                    node.border = UiRect::ZERO;
+                }
+                *border = BorderColor::all(Color::NONE);
+                bg.0 = if hovered.get() {
+                    rgb(t.hover)
+                } else {
+                    Color::NONE
+                };
+            }
+        } else if t.kde_flat {
+            // KDE Plasma 6 Breeze: top-rounded tab with 3 px accent underline.
+            let rad = BorderRadius::top(Val::Px(5.0_f32));
+            if node.border_radius != rad {
+                node.border_radius = rad;
+            }
+            if node.border != UiRect::ZERO {
+                node.border = UiRect::ZERO;
+            }
+            *border = BorderColor::all(Color::NONE);
+            if !shadow.0.is_empty() {
+                shadow.0.clear();
+            }
+            bg.0 = if hovered.get() && !active {
+                rgb(lerp_rgb(t.card, t.accent, 0.10_f32))
+            } else {
+                Color::NONE
+            };
+        } else {
+            // macOS: raised rounded tab pill with crisp surface separation.
+            let rad = BorderRadius::all(Val::Px(7.0_f32));
+            if node.border_radius != rad {
+                node.border_radius = rad;
+            }
+            if active {
+                bg.0 = rgb(if dark {
+                    lerp_rgb(t.panel_top, [255, 255, 255], 0.11_f32)
+                } else {
+                    [255, 255, 255]
+                });
+                let b = UiRect::all(Val::Px(1.0_f32));
+                if node.border != b {
+                    node.border = b;
+                }
+                *border = BorderColor::all(rim_color(t));
+                *shadow = BoxShadow(vec![ShadowStyle {
+                    color: Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, if dark { 0.25 } else { 0.10 }),
+                    x_offset: Val::Px(0.0_f32),
+                    y_offset: Val::Px(1.0_f32),
+                    spread_radius: Val::Px(0.0_f32),
+                    blur_radius: Val::Px(3.0_f32),
+                }]);
+            } else {
+                if node.border != UiRect::ZERO {
+                    node.border = UiRect::ZERO;
+                }
+                *border = BorderColor::all(Color::NONE);
+                if !shadow.0.is_empty() {
+                    shadow.0.clear();
+                }
+                bg.0 = if hovered.get() {
+                    rgb(t.hover)
+                } else {
+                    Color::NONE
+                };
+            }
+        }
+    }
+
+    // Only KDE (and generic non-overlay themes) draw the bottom accent underline.
+    let uses_underline = t.kde_flat || !(t.gnome_flat || t.windows_fluent || t.is_macos_family());
+    let ul_h = Val::Px(if t.kde_flat { 3.0_f32 } else { 2.0_f32 });
+    for (ul, mut unode, mut bg) in &mut underlines {
+        let strip_ref = strips.get(ul.strip).ok();
+        let strip_changed = strip_ref.as_ref().is_some_and(|s| s.is_changed());
+        if !theme_changed && !strip_changed && !ul.is_changed() {
+            continue;
+        }
+        let active = strip_ref.is_some_and(|s| s.active == Some(ul.id));
+        if unode.height != ul_h {
+            unode.height = ul_h;
+        }
+        bg.0 = if active && uses_underline {
+            rgb(t.accent)
         } else {
             Color::NONE
         };
-        let _ = btn;
     }
-    for (ul, mut bg) in &mut underlines {
-        let active = strips.get(ul.strip).is_ok_and(|s| s.active == Some(ul.id));
-        bg.0 = if active { rgb(t.accent) } else { Color::NONE };
+
+    for (lbl, mut role) in &mut labels {
+        let strip_ref = strips.get(lbl.strip).ok();
+        let strip_changed = strip_ref.as_ref().is_some_and(|s| s.is_changed());
+        if !theme_changed && !strip_changed && !lbl.is_changed() {
+            continue;
+        }
+        let active = strip_ref.is_some_and(|s| s.active == Some(lbl.id));
+        let want_color = if active {
+            TokenColor::Text
+        } else {
+            TokenColor::TextDim
+        };
+        let want_font = if active {
+            FontRole::Semibold
+        } else {
+            FontRole::Ui
+        };
+        if role.color != want_color {
+            role.color = want_color;
+        }
+        if role.font != want_font {
+            role.font = want_font;
+        }
     }
 }

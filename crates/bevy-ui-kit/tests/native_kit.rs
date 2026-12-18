@@ -12,35 +12,51 @@ use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::prelude::*;
 use bevy::ui::Outline;
 use bevy::ui_widgets::{Activate, ValueChange};
+use bevy_ui_core::datalist::Value as DataValue;
+use bevy_ui_core::keys::command_keys;
 use bevy_ui_core::look::{Look, LookSettings, SystemPrefs};
-use bevy_ui_core::skin::Skin;
-use bevy_ui_core::tokens::{Theme, ThemeChoice};
+use bevy_ui_core::skin::{Skin, SkinChoice};
+use bevy_ui_core::tokens::{Scheme, Theme, ThemeChoice};
 use bevy_ui_core::usertheme::ThemeSet;
 
-use bevy_ui_kit::button::{Badge, ControlSize, UiButton};
+use bevy_ui_kit::button::{
+    Badge, ControlSize, Kind, PreviewState, UiButton, resolve_button_visuals,
+};
 use bevy_ui_kit::card::UiCard;
 use bevy_ui_kit::chip::{ChipKind, UiChip};
+use bevy_ui_kit::controls::{ClusterItem, ClusterPressed, UiClusterBar};
+use bevy_ui_kit::data_view::{
+    DataViewAction, DataViewActionKind, DataViewBulkAction, DataViewColumn, DataViewDensity,
+    DataViewFacet, DataViewMode, DataViewRowData, DataViewState, UiDataView,
+};
 use bevy_ui_kit::dialog::{DialogResolved, DialogTone, UiDialog};
 use bevy_ui_kit::disclosure::{UiDisclosure, UiDisclosureState};
 use bevy_ui_kit::divider::UiDivider;
 use bevy_ui_kit::empty::UiEmptyState;
 use bevy_ui_kit::field::{UiTextField, UiTextFieldState};
-use bevy_ui_kit::focus::FocusTrapEscape;
+use bevy_ui_kit::focus::{FocusTrapEscape, resolve_ring_colors};
 use bevy_ui_kit::icons::Icon;
+use bevy_ui_kit::keysheet::{KeySheetClosed, UiKeySheet};
 use bevy_ui_kit::list::{TableColumn, TreeNode, UiList, UiSelectionState, UiTable, UiTree};
 use bevy_ui_kit::markdown::{MdBlock, parse_markdown};
 use bevy_ui_kit::menu::{MenuChosen, MenuItem, UiMenu};
 use bevy_ui_kit::meter::{MeterTone, UiMeter};
 use bevy_ui_kit::motion::LookKnobs;
 use bevy_ui_kit::palette::{PaletteChosen, PaletteEntry, UiPalette, filter_entries};
+use bevy_ui_kit::popover::UiPopover;
+use bevy_ui_kit::scroll::UiScrollArea;
 use bevy_ui_kit::select::{UiSelect, UiSelectState};
+use bevy_ui_kit::settings::{UiSettingsGroup, UiSettingsRow, spawn_skin_swatch};
 use bevy_ui_kit::sheet::{SheetClosed, UiSheet};
 use bevy_ui_kit::sidebar::{SidebarState, UiNavRow};
 use bevy_ui_kit::slider::{UiSlider, UiStepper, UiStepperState};
 use bevy_ui_kit::stat::UiStatCard;
+use bevy_ui_kit::status_strip::{
+    StatusCellKind, StatusCounts, StatusFilterChanged, UiStatusStrip, UiStatusStripState,
+};
 use bevy_ui_kit::tabs::{TabItem, UiTabStrip, UiTabStripState};
 use bevy_ui_kit::testing::TestUiApp;
-use bevy_ui_kit::theme::{UiTheme, bundled_face, bundled_faces, contrast_ratio, ink_on};
+use bevy_ui_kit::theme::{UiTheme, bundled_face, bundled_faces, contrast_ratio, ink_on, rgb};
 use bevy_ui_kit::toast::{ToastActionTriggered, ToastQueue, ToastTone};
 use bevy_ui_kit::toggle::{Segment, UiRadioGroup, UiSegmented, UiSegmentedState, UiToggle};
 use bevy_ui_kit::toolbar::{Labels, Plan, ToolbarItem, ToolbarPressed, UiToolbar, plan};
@@ -130,13 +146,18 @@ fn button_sizes_meet_24px_target_and_respond_to_a11y_click_and_focus_ring() {
     let found = app.find_a11y(Role::Button, "Save changes");
     assert_eq!(found, Some(btn_entity));
 
-    // Focus ring appears when visibly focused via AccessKit Focus action.
+    // Focus ring appears when visibly focused via AccessKit Focus action (3 px on macOS, 2 px elsewhere).
     app.send_a11y_action(btn_entity, Action::Focus);
+    let want_width = if app.world().resource::<UiTheme>().tokens().is_macos_family() {
+        3.0_f32
+    } else {
+        2.0_f32
+    };
     let outline = app
         .world()
         .get::<Outline>(btn_entity)
         .expect("focus ring outline");
-    assert_eq!(outline.width, Val::Px(2.0_f32));
+    assert_eq!(outline.width, Val::Px(want_width));
 
     // AccessKit Click action (VoiceOver / Orca / Narrator) activates the button!
     app.send_a11y_action(btn_entity, Action::Click);
@@ -607,4 +628,867 @@ fn overlays_palette_menu_dialog_sheet_toast_tabs_list_tree_table_and_markdown() 
     );
     app.set_theme(UiTheme::from_look(light, LookKnobs::default()));
     assert!(!app.a11y_nodes().is_empty());
+}
+
+#[test]
+fn os_native_button_visuals_and_twotone_focus_rings_differ_by_skin() {
+    for theme in [Theme::Dark, Theme::Light] {
+        let gnome = Look::resolve(
+            &LookSettings {
+                theme: ThemeChoice::Fixed(theme),
+                ..Default::default()
+            },
+            &SystemPrefs::default(),
+            &ThemeSet::default(),
+            Skin::Gnome,
+        );
+        let win = Look::resolve(
+            &LookSettings {
+                theme: ThemeChoice::Fixed(theme),
+                ..Default::default()
+            },
+            &SystemPrefs::default(),
+            &ThemeSet::default(),
+            Skin::Windows,
+        );
+        let kde = Look::resolve(
+            &LookSettings {
+                theme: ThemeChoice::Fixed(theme),
+                ..Default::default()
+            },
+            &SystemPrefs::default(),
+            &ThemeSet::default(),
+            Skin::Kde,
+        );
+        let mac = Look::resolve(
+            &LookSettings {
+                theme: ThemeChoice::Fixed(theme),
+                ..Default::default()
+            },
+            &SystemPrefs::default(),
+            &ThemeSet::default(),
+            Skin::MacOs,
+        );
+
+        // GNOME 48 uses zero-stroke washes on Secondary buttons, while Windows/KDE draw 1px frames.
+        let g_sec =
+            resolve_button_visuals(&gnome.tokens, Kind::Secondary, false, false, false, false);
+        let w_sec =
+            resolve_button_visuals(&win.tokens, Kind::Secondary, false, false, false, false);
+        let k_sec =
+            resolve_button_visuals(&kde.tokens, Kind::Secondary, false, false, false, false);
+        assert!(
+            !g_sec.has_border,
+            "GNOME {theme:?} secondary must be borderless"
+        );
+        assert!(
+            w_sec.has_border,
+            "Windows {theme:?} secondary must draw hairline edge"
+        );
+        assert!(
+            k_sec.has_border,
+            "KDE {theme:?} secondary must draw Breeze frame"
+        );
+
+        // Two-tone focus ring separator always exists on Windows, GNOME, and KDE.
+        for (name, look) in [("gnome", &gnome), ("windows", &win), ("kde", &kde)] {
+            let (outer_col, inner, width) = resolve_ring_colors(&look.tokens, look.tokens.accent);
+            assert!(
+                inner.is_some(),
+                "{name} {theme:?} must have two-tone inner halo"
+            );
+            assert_eq!(width, 2.0_f32);
+            let outer_srgb = outer_col.to_srgba();
+            let outer_rgb = [
+                (outer_srgb.red * 255.0_f32).round() as u8,
+                (outer_srgb.green * 255.0_f32).round() as u8,
+                (outer_srgb.blue * 255.0_f32).round() as u8,
+            ];
+            let inner_srgb = inner.unwrap().to_srgba();
+            let inner_rgb = [
+                (inner_srgb.red * 255.0_f32).round() as u8,
+                (inner_srgb.green * 255.0_f32).round() as u8,
+                (inner_srgb.blue * 255.0_f32).round() as u8,
+            ];
+            // Resolved two-tone inner separator achieves WCAG 1.4.11 (>= 3.0:1) against BOTH
+            // the resolved outer ring and the accent-filled control surface.
+            assert!(
+                contrast_ratio(inner_rgb, outer_rgb)
+                    .min(contrast_ratio(inner_rgb, look.tokens.accent))
+                    >= 3.0_f32,
+                "{name} {theme:?} resolved inner halo must clear WCAG 1.4.11 >= 3.0:1 against both outer ring and accent fill"
+            );
+            assert!(
+                contrast_ratio(outer_rgb, look.tokens.panel_top) >= 3.0_f32
+                    || contrast_ratio(inner_rgb, outer_rgb)
+                        .min(contrast_ratio(inner_rgb, look.tokens.panel_top))
+                        >= 3.0_f32,
+                "{name} {theme:?} focus ring must meet WCAG 1.4.11 >= 3:1 visibility against panel_top"
+            );
+        }
+        // macOS uses a 3px translucent focus ring.
+        let (_m_outer, _m_inner, m_width) = resolve_ring_colors(&mac.tokens, mac.tokens.card);
+        assert_eq!(m_width, 3.0_f32);
+    }
+}
+
+#[test]
+fn cluster_bar_search_popover_status_strip_settings_keysheet_and_data_view_work() {
+    let mut app = TestUiApp::new();
+    let cluster_hit = Arc::new(std::sync::Mutex::new(String::new()));
+    let ch = cluster_hit.clone();
+    let strip_mask = Arc::new(AtomicUsize::new(0));
+    let sm = strip_mask.clone();
+    let dv_retry = Arc::new(AtomicBool::new(false));
+    let dvr = dv_retry.clone();
+
+    let (cluster_e, search_e, strip_e, dv_e) = app.spawn_ui(|p| {
+        // Preview-state buttons render cleanly without panicking
+        for st in PreviewState::ALL {
+            UiButton::primary("Action").preview_state(st).spawn_in(p);
+        }
+
+        let cluster = UiClusterBar::new(vec![
+            ClusterItem::new(Icon::Play, "Run").active(true),
+            ClusterItem::new(Icon::Check, "Check"),
+        ])
+        .spawn_in(p);
+
+        let search = UiTextField::search("Quick find")
+            .placeholder("Filter...")
+            .value("retry")
+            .spawn_in(p);
+
+        let strip = UiStatusStrip::new(StatusCounts {
+            blocked: 2,
+            working: 140,
+            idle: 0,
+            done: 5,
+            exited: 0,
+        })
+        .spawn_in(p);
+
+        UiSettingsGroup::new("Appearance")
+            .subtitle("Skin & swatches")
+            .spawn_in(p, |rows| {
+                UiSettingsRow::new(0, "Skin preview").spawn_in(rows, |c| {
+                    for skin in Skin::all() {
+                        spawn_skin_swatch(c, skin, Scheme::Dark);
+                    }
+                });
+            });
+
+        let dv = UiDataView::new(
+            "Jobs",
+            vec![
+                DataViewColumn::new("title", "Job", 2.0_f32),
+                DataViewColumn::new("status", "Status", 1.0_f32).status_badge(),
+            ],
+            vec![
+                DataViewRowData {
+                    key: "job-1".into(),
+                    cells: vec!["Build kit".into(), "Failed".into()],
+                    sort_values: vec![("title", DataValue::Text("Build kit".into()))],
+                    facets: vec![("status", "failed".into())],
+                    search_text: "job-1 Build kit Failed".into(),
+                },
+                DataViewRowData {
+                    key: "job-2".into(),
+                    cells: vec!["Run tests".into(), "Succeeded".into()],
+                    sort_values: vec![("title", DataValue::Text("Run tests".into()))],
+                    facets: vec![("status", "succeeded".into())],
+                    search_text: "job-2 Run tests Succeeded".into(),
+                },
+            ],
+        )
+        .facets(vec![DataViewFacet::new(
+            "status",
+            "Status",
+            vec!["failed".into(), "succeeded".into()],
+        )])
+        .bulk_actions(vec![DataViewBulkAction::new("retry", "Retry")])
+        .density(DataViewDensity::Compact)
+        .spawn_in(p);
+
+        (cluster, search, strip, dv)
+    });
+
+    app.world_mut()
+        .entity_mut(cluster_e)
+        .observe(move |ev: On<ClusterPressed>| {
+            *ch.lock().unwrap() = ev.name.clone();
+        });
+    app.world_mut()
+        .entity_mut(strip_e)
+        .observe(move |ev: On<StatusFilterChanged>| {
+            sm.store(usize::from(ev.active_mask), Ordering::SeqCst);
+        });
+    app.world_mut()
+        .entity_mut(dv_e)
+        .observe(move |ev: On<DataViewAction>| {
+            if ev.kind == DataViewActionKind::Retry {
+                dvr.store(true, Ordering::SeqCst);
+            }
+        });
+    app.tick_n(2);
+
+    // Cluster bar click emits ClusterPressed
+    let check_btn = app.find_a11y(Role::Button, "Check").expect("cluster Check");
+    app.activate(check_btn);
+    assert_eq!(*cluster_hit.lock().unwrap(), "Check");
+
+    // Search field holds value & clears cleanly
+    assert_eq!(
+        app.world().get::<UiTextFieldState>(search_e).unwrap().value,
+        "retry"
+    );
+
+    // StatusStrip caps >99 at "99+" and omits zero counts from summary_line
+    assert_eq!(StatusCounts::format_count(140), "99+");
+    assert_eq!(
+        app.world()
+            .get::<UiStatusStripState>(strip_e)
+            .unwrap()
+            .counts
+            .summary_line(),
+        "2 blocked · 140 working · 5 done"
+    );
+    let blk_btn = app
+        .find_a11y(Role::Button, "Filter Blocked")
+        .expect("Blocked status cell");
+    app.activate(blk_btn);
+    assert_eq!(
+        strip_mask.load(Ordering::SeqCst),
+        usize::from(StatusCellKind::Blocked.bit())
+    );
+
+    // DataView computes view and handles Error -> Retry
+    assert_eq!(
+        app.world()
+            .get::<DataViewState>(dv_e)
+            .unwrap()
+            .compute_view()
+            .total,
+        2
+    );
+    app.world_mut().get_mut::<DataViewState>(dv_e).unwrap().mode =
+        DataViewMode::Error("timeout".into());
+    app.tick_n(2);
+    let retry_btn = app
+        .find_a11y(Role::Button, "Retry")
+        .expect("DataView Retry");
+    app.activate(retry_btn);
+    assert!(dv_retry.load(Ordering::SeqCst));
+
+    // Popover overlay spawns cleanly
+    let pop_e = {
+        let mut cmds = app.world_mut().commands();
+        let e = UiPopover::at(100.0_f32, 100.0_f32)
+            .title("Inspector")
+            .spawn_overlay(&mut cmds, |_| {});
+        app.world_mut().flush();
+        e
+    };
+    app.tick();
+    assert_eq!(app.find_a11y(Role::Dialog, "Inspector"), Some(pop_e));
+
+    // KeySheet spawns and closes on FocusTrapEscape
+    let ks_closed = Arc::new(AtomicBool::new(false));
+    let ksc = ks_closed.clone();
+    let ks_e = {
+        let mut cmds = app.world_mut().commands();
+        let e = UiKeySheet::new(command_keys())
+            .title("Shortcuts")
+            .spawn_overlay(&mut cmds, None);
+        app.world_mut().flush();
+        e
+    };
+    app.world_mut()
+        .entity_mut(ks_e)
+        .observe(move |_: On<KeySheetClosed>| {
+            ksc.store(true, Ordering::SeqCst);
+        });
+    app.tick();
+    app.world_mut().trigger(FocusTrapEscape { entity: ks_e });
+    app.tick();
+    assert!(ks_closed.load(Ordering::SeqCst));
+}
+
+#[test]
+fn unfocused_focus_ring_never_strips_box_shadow_on_cards_tabs_or_segments() {
+    for skin in [Skin::Gnome, Skin::Windows, Skin::Kde, Skin::MacOs] {
+        let mut app = TestUiApp::new();
+        let look = Look::resolve(
+            &LookSettings {
+                theme: ThemeChoice::Fixed(Theme::Light),
+                ..Default::default()
+            },
+            &SystemPrefs::default(),
+            &ThemeSet::default(),
+            skin,
+        );
+        app.set_theme(UiTheme::from_look(look, LookKnobs::default()));
+
+        let card_e = app.spawn_ui(|p| {
+            UiSegmented::text_options("Density", ["Compact", "Default", "Relaxed"], 1).spawn_in(p);
+            UiTabStrip::new(
+                "Tabs",
+                vec![TabItem::new(1, "One"), TabItem::new(2, "Two")],
+                Some(1),
+            )
+            .spawn_in(p);
+            UiCard::new("Selected Card")
+                .selected(true)
+                .spawn_in(p, |_| {})
+        });
+        app.tick_n(3);
+
+        // BoxShadow must remain on the card, active segment, and active tab so their style systems keep matching.
+        assert!(
+            app.world().get::<bevy::ui::BoxShadow>(card_e).is_some(),
+            "{skin:?}: FocusPlugin stripped BoxShadow from UiCard"
+        );
+        let default_seg = app.find_a11y(Role::Button, "Default").unwrap();
+        assert!(
+            app.world()
+                .get::<bevy::ui::BoxShadow>(default_seg)
+                .is_some(),
+            "{skin:?}: FocusPlugin stripped BoxShadow from UiSegmentItem"
+        );
+        let active_bg = app.world().get::<BackgroundColor>(default_seg).unwrap().0;
+        assert_ne!(
+            active_bg,
+            Color::NONE,
+            "{skin:?}: selected segment pill must render a visible fill"
+        );
+        let tab1 = app.find_a11y(Role::Tab, "One").unwrap();
+        assert!(
+            app.world().get::<bevy::ui::BoxShadow>(tab1).is_some(),
+            "{skin:?}: FocusPlugin stripped BoxShadow from UiTabBtn"
+        );
+    }
+}
+
+#[test]
+fn focused_tabs_segments_and_cards_preserve_twotone_focus_halo_across_postupdate() {
+    for skin in [Skin::Gnome, Skin::Windows, Skin::Kde] {
+        let mut app = TestUiApp::new();
+        let look = Look::resolve(
+            &LookSettings {
+                theme: ThemeChoice::Fixed(Theme::Dark),
+                ..Default::default()
+            },
+            &SystemPrefs::default(),
+            &ThemeSet::default(),
+            skin,
+        );
+        app.set_theme(UiTheme::from_look(look, LookKnobs::default()));
+
+        let card_e = app.spawn_ui(|p| {
+            UiSegmented::text_options("Density", ["Compact", "Default", "Relaxed"], 1).spawn_in(p);
+            UiTabStrip::new(
+                "Tabs",
+                vec![TabItem::new(1, "One"), TabItem::new(2, "Two")],
+                Some(1),
+            )
+            .spawn_in(p);
+            UiCard::new("Card").selected(true).spawn_in(p, |_| {})
+        });
+        app.tick_n(2);
+
+        let default_seg = app.find_a11y(Role::Button, "Default").unwrap();
+        let tab1 = app.find_a11y(Role::Tab, "One").unwrap();
+
+        for (label, entity) in [("card", card_e), ("segment", default_seg), ("tab", tab1)] {
+            {
+                let mut focus = app.world_mut().resource_mut::<InputFocus>();
+                focus.set(entity);
+            }
+            app.world_mut().resource_mut::<InputFocusVisible>().0 = true;
+            app.tick_n(2);
+
+            let shadow = app
+                .world()
+                .get::<bevy::ui::BoxShadow>(entity)
+                .expect("BoxShadow present");
+            assert!(
+                shadow
+                    .0
+                    .iter()
+                    .any(|s| s.spread_radius == Val::Px(1.0_f32)
+                        && s.blur_radius == Val::Px(0.0_f32)),
+                "{skin:?} {label}: two-tone 1px inner focus halo was overwritten in PostUpdate"
+            );
+        }
+    }
+}
+
+#[test]
+fn keysheet_escape_clears_search_first_then_closes_once_and_restores_focus() {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+
+    let mut app = TestUiApp::new();
+    let anchor_btn = app.spawn_ui(|p| UiButton::secondary("Anchor").spawn_in(p));
+    app.tick();
+
+    {
+        let mut focus = app.world_mut().resource_mut::<InputFocus>();
+        focus.set(anchor_btn);
+    }
+
+    let close_count = Arc::new(AtomicUsize::new(0));
+    let cc = close_count.clone();
+    let ks_e = {
+        let mut cmds = app.world_mut().commands();
+        let e = UiKeySheet::new(bevy_ui_core::keys::command_keys())
+            .title("Shortcuts")
+            .spawn_overlay(&mut cmds, Some(anchor_btn));
+        app.world_mut().flush();
+        e
+    };
+    app.world_mut()
+        .entity_mut(ks_e)
+        .observe(move |_: On<KeySheetClosed>| {
+            cc.fetch_add(1, Ordering::SeqCst);
+        });
+    app.tick_n(2);
+
+    // Search field is auto-focused on open; populate query text.
+    let search_e = app
+        .world()
+        .resource::<InputFocus>()
+        .0
+        .expect("search focused");
+    app.world_mut()
+        .get_mut::<UiTextFieldState>(search_e)
+        .expect("KeySheet search state")
+        .value = "palette".into();
+    app.tick();
+
+    // First Escape clears the search query without dismissing the sheet.
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Escape,
+        logical_key: Key::Escape,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.tick();
+    assert_eq!(close_count.load(Ordering::SeqCst), 0);
+    assert!(
+        app.world()
+            .get::<UiTextFieldState>(search_e)
+            .expect("search still alive")
+            .value
+            .is_empty(),
+        "first Escape must clear the search query"
+    );
+
+    // Second Escape dismisses the sheet exactly once and restores InputFocus to anchor_btn.
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Escape,
+        logical_key: Key::Escape,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.tick_n(2);
+    assert_eq!(
+        close_count.load(Ordering::SeqCst),
+        1,
+        "second Escape must fire KeySheetClosed exactly once"
+    );
+    assert_eq!(
+        app.world().resource::<InputFocus>().0,
+        Some(anchor_btn),
+        "FocusTrap despawn must restore InputFocus to previous_focus"
+    );
+}
+
+#[test]
+fn select_inside_settings_group_spawns_unclipped_root_portal() {
+    let mut app = TestUiApp::new();
+    let select_e = app.spawn_ui(|p| {
+        let mut s = Entity::PLACEHOLDER;
+        UiSettingsGroup::new("Appearance").spawn_in(p, |g| {
+            UiSettingsRow::new(0, "Theme").spawn_in(g, |r| {
+                s = UiSelect::new("Theme", ["Dark", "Light", "System"], 0).spawn_in(r);
+            });
+        });
+        s
+    });
+    app.tick_n(2);
+
+    // Open the select popup via Activate.
+    app.world_mut().trigger(Activate { entity: select_e });
+    app.tick_n(2);
+
+    let opt_light = app
+        .find_a11y(Role::Button, "Light")
+        .expect("Select option spawned");
+    // Walk ancestors of the option row: it must NOT be a child of select_e (which sits inside clipped SettingsGroupBody).
+    let mut cur = opt_light;
+    while let Some(child_of) = app.world().get::<ChildOf>(cur) {
+        assert_ne!(
+            child_of.parent(),
+            select_e,
+            "SelectPopup must be spawned as a root-level overlay outside clipped ancestors"
+        );
+        cur = child_of.parent();
+    }
+}
+
+#[test]
+fn diff_options_wrap_controls_text_layout_linebreak() {
+    let mut app = TestUiApp::new();
+    let parsed = bevy_ui_kit::diff::parse_unified(
+        "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,1 +1,1 @@\n-old line\n+new line\n",
+    );
+    let tokens = app.world().resource::<UiTheme>().tokens().clone();
+    let fonts = app
+        .world()
+        .resource::<bevy_ui_kit::theme::UiFonts>()
+        .clone();
+
+    let (wrapped_root, nowrap_root) = app.spawn_ui(|p| {
+        let a = bevy_ui_kit::diff::spawn_diff(
+            p,
+            &parsed,
+            &tokens,
+            &fonts,
+            &bevy_ui_kit::diff::DiffOptions {
+                wrap: true,
+                ..Default::default()
+            },
+        );
+        let b = bevy_ui_kit::diff::spawn_diff(
+            p,
+            &parsed,
+            &tokens,
+            &fonts,
+            &bevy_ui_kit::diff::DiffOptions {
+                wrap: false,
+                ..Default::default()
+            },
+        );
+        (a, b)
+    });
+    app.tick();
+
+    fn collect_linebreaks(world: &World, root: Entity, out: &mut Vec<LineBreak>) {
+        if let Some(tl) = world.get::<TextLayout>(root) {
+            out.push(tl.linebreak);
+        }
+        if let Some(ch) = world.get::<Children>(root) {
+            for c in ch.iter() {
+                collect_linebreaks(world, c, out);
+            }
+        }
+    }
+
+    let mut wrapped = Vec::new();
+    let mut nowrap = Vec::new();
+    collect_linebreaks(app.world(), wrapped_root, &mut wrapped);
+    collect_linebreaks(app.world(), nowrap_root, &mut nowrap);
+    assert!(!wrapped.is_empty());
+    assert!(wrapped.iter().all(|b| *b == LineBreak::WordBoundary));
+    assert!(!nowrap.is_empty());
+    assert!(nowrap.iter().all(|b| *b == LineBreak::NoWrap));
+}
+
+#[test]
+fn data_view_rebuilds_same_frame_and_select_page_is_scoped_to_current_page() {
+    let mut app = TestUiApp::new();
+    let rows: Vec<DataViewRowData> = (0..30)
+        .map(|i| DataViewRowData {
+            key: format!("r{i:02}"),
+            cells: vec![format!("Row {i:02}"), "Done".into()],
+            sort_values: vec![("name", DataValue::Text(format!("Row {i:02}")))],
+            facets: vec![("status", "done".into())],
+            search_text: format!("r{i:02} Row {i:02} Done"),
+        })
+        .collect();
+    let cols = vec![
+        DataViewColumn::new("name", "Name", 2.0_f32),
+        DataViewColumn::new("status", "Status", 1.0_f32).status_badge(),
+    ];
+    let dv_e = app.spawn_ui(|p| {
+        UiDataView::new("Runs", cols, rows)
+            .page_size(25)
+            .spawn_in(p)
+    });
+    // One single tick: rebuild runs in Update and PostUpdate styles the new rows on the SAME frame.
+    app.tick();
+
+    let row0_check = app
+        .find_a11y(Role::CheckBox, "Select r00")
+        .expect("page-1 checkbox uses Role::CheckBox and is built on tick 1");
+    // Select r00 on page 1.
+    app.world_mut().trigger(Activate { entity: row0_check });
+    app.tick();
+
+    // Advance to page 2.
+    {
+        let mut st = app.world_mut().get_mut::<DataViewState>(dv_e).unwrap();
+        st.list.page = 1;
+    }
+    app.tick();
+
+    // On page 2, none of page 2's rows are selected yet, so clicking "Select page" must SELECT
+    // page 2 rather than wiping page 1's r00 selection!
+    let select_page_btn = app
+        .find_a11y(Role::CheckBox, "Select page")
+        .expect("Select page checkbox exists on page 2");
+    app.world_mut().trigger(Activate {
+        entity: select_page_btn,
+    });
+    app.tick();
+
+    let st = app.world().get::<DataViewState>(dv_e).unwrap();
+    assert!(
+        st.list.selection.is_selected("r00"),
+        "page-2 Select page must preserve page-1 selection"
+    );
+    assert!(
+        st.list.selection.is_selected("r25"),
+        "page-2 Select page must select page-2 rows"
+    );
+
+    // Clicking "Select page" a second time on page 2 deselects page 2 while keeping page 1's r00.
+    let select_page_btn2 = app
+        .find_a11y(Role::CheckBox, "Select page")
+        .expect("Select page checkbox still exists");
+    app.world_mut().trigger(Activate {
+        entity: select_page_btn2,
+    });
+    app.tick();
+    let st = app.world().get::<DataViewState>(dv_e).unwrap();
+    assert!(
+        st.list.selection.is_selected("r00"),
+        "deselecting page 2 must NOT wipe page 1 selection"
+    );
+    assert!(
+        !st.list.selection.is_selected("r25"),
+        "second Select page click must deselect page 2 rows"
+    );
+}
+
+#[test]
+fn text_field_cocoa_selection_word_jump_and_replace() {
+    let mut st = UiTextFieldState {
+        value: "hello native appkit".into(),
+        placeholder: "Type...".into(),
+        cursor: 19,
+        selection_anchor: None,
+        multiline: false,
+        search: false,
+        error: None,
+        preedit: None,
+    };
+
+    // Option+Left jumps across "appkit", Shift extends selection across "native ".
+    st.move_word_left(false);
+    assert_eq!(st.cursor, 13);
+    assert_eq!(st.selection_range(), None);
+
+    st.move_word_left(true);
+    assert_eq!(st.selected_text(), Some("native "));
+    // Typing replaces the selected range cleanly.
+    st.insert_str("portable ");
+    assert_eq!(st.value, "hello portable appkit");
+    assert_eq!(st.selection_range(), None);
+
+    // Delete word backward removes "portable ".
+    assert!(st.delete_word_backward());
+    assert_eq!(st.value, "hello appkit");
+
+    // Select all + replace replaces entire buffer.
+    st.select_all();
+    assert_eq!(st.selected_text(), Some("hello appkit"));
+    st.insert_str("fresh");
+    assert_eq!(st.value, "fresh");
+
+    // Caret visibility toggle works for blinking.
+    let (with_caret, _) = st.display_text_with_caret(true, true);
+    let (no_caret, _) = st.display_text_with_caret(true, false);
+    assert!(with_caret.contains('\u{258F}'));
+    assert!(!no_caret.contains('\u{258F}'));
+
+    // Line-start & kill-to-end work cleanly.
+    st.move_line_start(false);
+    assert_eq!(st.cursor, 0);
+    assert!(st.delete_to_line_end());
+    assert_eq!(st.value, "");
+}
+
+#[test]
+fn macos_inactive_window_dims_primary_button_and_sidebar_selection() {
+    let mut app = TestUiApp::new();
+    let look = Look::resolve(
+        &LookSettings {
+            skin: SkinChoice::Fixed(Skin::MacOs),
+            theme: ThemeChoice::Fixed(Theme::Dark),
+            follow_os_accent: false,
+            ..LookSettings::default()
+        },
+        &SystemPrefs::default(),
+        &ThemeSet::default(),
+        Skin::MacOs,
+    );
+    let accent = rgb(look.tokens.accent);
+    let inactive_sel = rgb(look.tokens.selection_inactive);
+    app.world_mut()
+        .resource_mut::<UiTheme>()
+        .apply(look, LookKnobs::default());
+
+    let (primary_btn, nav_row) = app.spawn_ui(|p| {
+        let btn = UiButton::primary("Save").spawn_in(p);
+        let row = UiNavRow::new("Appearance")
+            .icon(Icon::Sliders)
+            .selected(true)
+            .spawn_in(p);
+        (btn, row)
+    });
+    app.tick_n(2);
+
+    assert_eq!(
+        app.world().get::<BackgroundColor>(primary_btn).unwrap().0,
+        accent,
+        "active macOS window shows accent primary button"
+    );
+    assert_eq!(
+        app.world().get::<BackgroundColor>(nav_row).unwrap().0,
+        accent,
+        "active macOS window shows solid accent sidebar selection"
+    );
+
+    // Deactivate window: both must dim authentically.
+    app.world_mut()
+        .resource_mut::<bevy_ui_kit::theme::UiWindowActive>()
+        .0 = false;
+    app.tick_n(2);
+    assert_ne!(
+        app.world().get::<BackgroundColor>(primary_btn).unwrap().0,
+        accent,
+        "inactive macOS window dims primary button to neutral push button"
+    );
+    assert_eq!(
+        app.world().get::<BackgroundColor>(nav_row).unwrap().0,
+        inactive_sel,
+        "inactive macOS window dims sidebar selection to selection_inactive"
+    );
+
+    // Reactivate window: both restore immediately.
+    app.world_mut()
+        .resource_mut::<bevy_ui_kit::theme::UiWindowActive>()
+        .0 = true;
+    app.tick_n(2);
+    assert_eq!(
+        app.world().get::<BackgroundColor>(primary_btn).unwrap().0,
+        accent
+    );
+    assert_eq!(
+        app.world().get::<BackgroundColor>(nav_row).unwrap().0,
+        accent
+    );
+}
+
+#[test]
+fn macos_secondary_buttons_use_crisp_appkit_bevels_in_light_and_dark() {
+    let light = Look::resolve(
+        &LookSettings {
+            skin: SkinChoice::Fixed(Skin::MacOs),
+            theme: ThemeChoice::Fixed(Theme::Light),
+            follow_os_accent: false,
+            ..LookSettings::default()
+        },
+        &SystemPrefs::default(),
+        &ThemeSet::default(),
+        Skin::MacOs,
+    );
+    let dark = Look::resolve(
+        &LookSettings {
+            skin: SkinChoice::Fixed(Skin::MacOs),
+            theme: ThemeChoice::Fixed(Theme::Dark),
+            follow_os_accent: false,
+            ..LookSettings::default()
+        },
+        &SystemPrefs::default(),
+        &ThemeSet::default(),
+        Skin::MacOs,
+    );
+
+    let light_sec =
+        resolve_button_visuals(&light.tokens, Kind::Secondary, false, false, false, false);
+    assert_eq!(light_sec.fill, rgb([255, 255, 255]));
+    assert!(light_sec.has_border);
+
+    let dark_sec =
+        resolve_button_visuals(&dark.tokens, Kind::Secondary, false, false, false, false);
+    assert!(dark_sec.has_border);
+    assert_ne!(dark_sec.fill, rgb(dark.tokens.panel_top));
+
+    let m_light = bevy_ui_kit::controls::control_metrics(
+        &light.tokens,
+        1.0_f32,
+        bevy_ui_kit::controls::Size::Regular,
+    );
+    assert_eq!(m_light.height, 26.0_f32);
+    assert_eq!(m_light.corner(), 6.0_f32);
+}
+
+#[test]
+fn scroll_area_spawns_overlay_thumb_and_content_cleanly() {
+    let mut app = TestUiApp::new();
+    let scroller = app.spawn_ui(|p| {
+        UiScrollArea::vertical().spawn_in(p, |content| {
+            UiButton::secondary("Item").spawn_in(content);
+        })
+    });
+    app.tick_n(2);
+    assert!(
+        app.world()
+            .get::<bevy_ui_kit::scroll::UiScrollContainer>(scroller)
+            .is_some()
+    );
+    assert!(app.find_a11y(Role::Button, "Item").is_some());
+}
+
+#[test]
+fn primary_and_destructive_buttons_meet_wcag_aa_across_all_skins() {
+    let to_rgb = |c: Color| -> [u8; 3] {
+        let s = c.to_srgba();
+        [
+            (s.red * 255.0_f32).round() as u8,
+            (s.green * 255.0_f32).round() as u8,
+            (s.blue * 255.0_f32).round() as u8,
+        ]
+    };
+    for skin in Skin::all() {
+        for theme in [Theme::Dark, Theme::Light] {
+            let look = Look::resolve(
+                &LookSettings {
+                    skin: SkinChoice::Fixed(skin),
+                    theme: ThemeChoice::Fixed(theme),
+                    follow_os_accent: false,
+                    ..LookSettings::default()
+                },
+                &SystemPrefs::default(),
+                &ThemeSet::default(),
+                skin,
+            );
+            for kind in [Kind::Primary, Kind::Destructive] {
+                let vis = resolve_button_visuals(&look.tokens, kind, false, false, false, false);
+                let fg = bevy_ui_kit::theme::resolve_color(&look.tokens, vis.text);
+                let cr = contrast_ratio(to_rgb(fg), to_rgb(vis.fill));
+                assert!(
+                    cr >= 4.5_f32,
+                    "{skin:?} {theme:?} {kind:?} contrast {cr:.2}:1 < 4.5:1"
+                );
+            }
+        }
+    }
 }

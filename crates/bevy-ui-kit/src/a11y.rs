@@ -95,6 +95,7 @@ impl Plugin for A11yBridgePlugin {
 }
 
 /// Routes AccessKit `ActionRequest`s (from VoiceOver / Orca / Narrator) to the target entity.
+#[allow(clippy::too_many_arguments)]
 fn dispatch_a11y_actions(
     mut requests: MessageReader<ActionRequest>,
     mut commands: Commands,
@@ -102,6 +103,7 @@ fn dispatch_a11y_actions(
     mut focus_visible: ResMut<InputFocusVisible>,
     disabled: Query<&bevy::ui::InteractionDisabled>,
     sliders: Query<(&SliderValue, &SliderRange, Option<&SliderStep>)>,
+    mut steppers: Query<&mut crate::slider::UiStepperState>,
     checked: Query<Has<bevy::ui::Checked>, With<bevy::ui_widgets::Checkbox>>,
 ) {
     for req in requests.read() {
@@ -134,6 +136,15 @@ fn dispatch_a11y_actions(
                         source: entity,
                         value: next,
                     });
+                } else if let Ok(mut st) = steppers.get_mut(entity) {
+                    let next = (st.value + st.step).clamp(st.min, st.max);
+                    if (next - st.value).abs() > 1e-6_f32 {
+                        st.value = next;
+                        commands.trigger(ValueChange {
+                            source: entity,
+                            value: next,
+                        });
+                    }
                 }
             }
             Action::Decrement => {
@@ -144,17 +155,35 @@ fn dispatch_a11y_actions(
                         source: entity,
                         value: next,
                     });
+                } else if let Ok(mut st) = steppers.get_mut(entity) {
+                    let next = (st.value - st.step).clamp(st.min, st.max);
+                    if (next - st.value).abs() > 1e-6_f32 {
+                        st.value = next;
+                        commands.trigger(ValueChange {
+                            source: entity,
+                            value: next,
+                        });
+                    }
                 }
             }
             Action::SetValue => {
-                if let Some(ActionData::NumericValue(n)) = &req.0.data
-                    && let Ok((_, range, _)) = sliders.get(entity)
-                {
-                    let next = (*n as f32).clamp(range.start(), range.end());
-                    commands.trigger(ValueChange {
-                        source: entity,
-                        value: next,
-                    });
+                if let Some(ActionData::NumericValue(n)) = &req.0.data {
+                    if let Ok((_, range, _)) = sliders.get(entity) {
+                        let next = (*n as f32).clamp(range.start(), range.end());
+                        commands.trigger(ValueChange {
+                            source: entity,
+                            value: next,
+                        });
+                    } else if let Ok(mut st) = steppers.get_mut(entity) {
+                        let next = (*n as f32).clamp(st.min, st.max);
+                        if (next - st.value).abs() > 1e-6_f32 {
+                            st.value = next;
+                            commands.trigger(ValueChange {
+                                source: entity,
+                                value: next,
+                            });
+                        }
+                    }
                 } else if let Some(ActionData::Value(text)) = &req.0.data {
                     commands.trigger(ValueChange {
                         source: entity,

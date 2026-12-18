@@ -25,6 +25,9 @@ pub struct DialogResolved {
 }
 
 #[derive(Component, Clone, Copy, Debug)]
+struct DialogRoot;
+
+#[derive(Component, Clone, Copy, Debug)]
 struct DialogButton {
     dialog: Entity,
     confirm: bool,
@@ -80,6 +83,7 @@ impl UiDialog {
             },
             GlobalZIndex(300),
             BackgroundColor(Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.48_f32)),
+            DialogRoot,
             FocusTrap::modal(previous_focus),
             ax_node(accesskit::Role::Dialog, &self.title),
         ));
@@ -168,7 +172,7 @@ fn on_dialog_button(activate: On<Activate>, btns: Query<&DialogButton>, mut comm
 
 fn on_dialog_escape(
     esc: On<FocusTrapEscape>,
-    dialogs: Query<(), With<FocusTrap>>,
+    dialogs: Query<(), With<DialogRoot>>,
     mut commands: Commands,
 ) {
     if dialogs.contains(esc.entity) {

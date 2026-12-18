@@ -10,8 +10,8 @@ use bevy_ui_core::tokens::Rgb;
 use crate::a11y::ax_button;
 use crate::focus::FocusRing;
 use crate::theme::{
-    FontRole, TextRole, TextSizeRole, TokenColor, UiTheme, lerp_rgb, panel_shadow, rgb, rim_color,
-    surface_floats,
+    FontRole, TextRole, TextSizeRole, TokenColor, UiTheme, UiWindowActive, lerp_rgb, panel_shadow,
+    rgb, rim_color, surface_floats,
 };
 
 /// Reactive state on a [`UiCard`] entity.
@@ -165,15 +165,17 @@ pub struct CardPlugin;
 
 impl Plugin for CardPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, sync_cards);
+        app.add_systems(PostUpdate, sync_cards.in_set(crate::UiStyleSet));
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn sync_cards(
     theme: Res<UiTheme>,
+    window_active: Option<Res<UiWindowActive>>,
     mut cards: Query<(
-        &UiCardState,
-        &Hovered,
+        Ref<UiCardState>,
+        Ref<Hovered>,
         &mut BackgroundColor,
         &mut BorderColor,
         &mut BoxShadow,
@@ -181,28 +183,61 @@ fn sync_cards(
     )>,
     mut headers: Query<(&CardHeader, &mut BackgroundColor), Without<UiCardState>>,
 ) {
+    let theme_changed = theme.is_changed();
+    let active_changed = window_active.as_ref().is_some_and(|w| w.is_changed());
+    let is_active = window_active.as_ref().is_none_or(|w| w.0);
+    let global_dirty = theme_changed || active_changed;
     let t = theme.tokens();
+    let rad = BorderRadius::all(Val::Px(t.r_card));
     for (st, hovered, mut bg, mut border, mut shadow, mut node) in &mut cards {
-        node.border_radius = BorderRadius::all(Val::Px(t.r_card));
+        if !global_dirty && !st.is_changed() && !hovered.is_changed() {
+            continue;
+        }
+        if node.border_radius != rad {
+            node.border_radius = rad;
+        }
         bg.0 = rgb(t.card);
         *border = BorderColor::all(if st.selected {
-            rgb(t.accent)
+            if t.is_macos_family() {
+                let a = t.accent;
+                if is_active {
+                    Color::srgba_u8(a[0], a[1], a[2], 188)
+                } else {
+                    rim_color(t)
+                }
+            } else {
+                rgb(t.accent)
+            }
         } else if hovered.get() {
             rgb(t.border)
         } else {
             rim_color(t)
         });
-        *shadow = if surface_floats(t) {
+        let target_shadow = if surface_floats(t) {
             panel_shadow(t, if st.selected { 0.8_f32 } else { 0.45_f32 })
         } else {
             BoxShadow::default()
         };
+        if *shadow != target_shadow {
+            *shadow = target_shadow;
+        }
     }
     for (hdr, mut bg) in &mut headers {
         if let Ok((st, ..)) = cards.get(hdr.0) {
+            if !global_dirty && !st.is_changed() {
+                continue;
+            }
             let base = if st.selected {
                 let tint = st.tint.unwrap_or(t.accent);
-                lerp_rgb(t.card, tint, 0.24_f32)
+                lerp_rgb(
+                    t.card,
+                    tint,
+                    if t.is_macos_family() {
+                        if is_active { 0.20_f32 } else { 0.08_f32 }
+                    } else {
+                        0.24_f32
+                    },
+                )
             } else {
                 t.card
             };

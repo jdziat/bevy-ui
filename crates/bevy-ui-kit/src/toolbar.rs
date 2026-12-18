@@ -317,8 +317,8 @@ impl UiToolbar {
                 }
 
                 if let Some((text, action_icon)) = title {
-                    let btn_e = left
-                        .spawn((
+                    if let Some(ic) = action_icon {
+                        left.spawn((
                             surface_node(
                                 SurfaceKind::Capsule,
                                 Node {
@@ -348,12 +348,24 @@ impl UiToolbar {
                                 TextColor::WHITE,
                                 TextRole::semibold(),
                             ));
-                            if let Some(ic) = action_icon {
-                                t.spawn(icon_node(ic, EM_SMALL, TokenColor::TextDim));
-                            }
-                        })
-                        .id();
-                    let _ = btn_e;
+                            t.spawn(icon_node(ic, EM_SMALL, TokenColor::TextDim));
+                        });
+                    } else {
+                        left.spawn((
+                            Node {
+                                padding: UiRect::axes(Val::Px(4.0_f32), Val::Px(0.0_f32)),
+                                align_items: AlignItems::Center,
+                                ..default()
+                            },
+                            ax_node(accesskit::Role::Heading, &text),
+                            children![(
+                                Text::new(text),
+                                TextFont::default(),
+                                TextColor::WHITE,
+                                TextRole::semibold(),
+                            )],
+                        ));
+                    }
                 }
             });
 

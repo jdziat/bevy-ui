@@ -1,6 +1,8 @@
-//! Motion curves, look knobs, and reduced-motion-aware ECS transitions.
+//! OS-authentic motion curves, critically damped springs, look knobs, and reduced-motion-aware
+//! ECS transitions ported from manta-ray (`motion.rs`, `gnome_motion`, `fluent_motion`, `kde_motion`).
 
 use bevy::prelude::*;
+use bevy_ui_core::tokens::Tokens;
 
 /// Reduced-motion flag passed to animation helpers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,24 +19,154 @@ impl Motion {
     };
 }
 
-/// Easing function for UI transitions.
+/// Cubic bezier control points `(x1, y1, x2, y2)` for OS-specific easing curves.
+pub const GNOME_OUT_BEZIER: [f32; 4] = [0.25_f32, 0.46_f32, 0.45_f32, 0.94_f32];
+pub const FLUENT_DECELERATE_BEZIER: [f32; 4] = [0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32];
+pub const FLUENT_ACCELERATE_BEZIER: [f32; 4] = [0.9_f32, 0.1_f32, 1.0_f32, 0.2_f32];
+pub const KDE_OUT_BEZIER: [f32; 4] = [0.33_f32, 1.0_f32, 0.68_f32, 1.0_f32];
+
+/// Evaluate a CSS `cubic-bezier(x1, y1, x2, y2)` at progress `x` in `0..=1`.
+pub fn cubic_bezier(p: [f32; 4], x: f32) -> f32 {
+    if !x.is_finite() || x <= 0.0_f32 {
+        return 0.0_f32;
+    }
+    if x >= 1.0_f32 {
+        return 1.0_f32;
+    }
+    let [x1, y1, x2, y2] = p;
+    let sample = |a1: f32, a2: f32, t: f32| -> f32 {
+        let u = 1.0_f32 - t;
+        3.0_f32 * u * u * t * a1 + 3.0_f32 * u * t * t * a2 + t * t * t
+    };
+    let mut lo = 0.0_f32;
+    let mut hi = 1.0_f32;
+    let mut t = x;
+    for _ in 0..12 {
+        t = 0.5_f32 * (lo + hi);
+        let sx = sample(x1, x2, t);
+        if (sx - x).abs() < 1e-4_f32 {
+            break;
+        }
+        if sx < x {
+            lo = t;
+        } else {
+            hi = t;
+        }
+    }
+    sample(y1, y2, t).clamp(0.0_f32, 1.0_f32)
+}
+
+/// Easing function for UI transitions, including per-OS curves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Ease {
     Linear,
+    /// macOS / generic ease-out cubic: `1 - (1 - t)^3`.
     #[default]
     OutCubic,
+    /// libadwaita GNOME 48 curve `cubic-bezier(0.25, 0.46, 0.45, 0.94)`.
+    GnomeOut,
+    /// Windows 11 Fluent decelerate `cubic-bezier(0, 0, 0, 1)`.
+    FluentDecelerate,
+    /// Windows 11 Fluent accelerate `cubic-bezier(0.9, 0.1, 1, 0.2)`.
+    FluentAccelerate,
+    /// KDE Plasma 6 Breeze curve `cubic-bezier(0.33, 1, 0.68, 1)`.
+    KdeOut,
 }
 
 impl Ease {
     pub fn sample(self, t: f32) -> f32 {
-        let t = t.clamp(0.0_f32, 1.0_f32);
+        let t = if t.is_finite() {
+            t.clamp(0.0_f32, 1.0_f32)
+        } else {
+            1.0_f32
+        };
         match self {
             Ease::Linear => t,
             Ease::OutCubic => {
-                let u = 1.0_f32 - t;
-                1.0_f32 - u * u * u
+                if t >= 1.0_f32 {
+                    1.0_f32
+                } else {
+                    let u = 1.0_f32 - t;
+                    1.0_f32 - u * u * u
+                }
             }
+            Ease::GnomeOut => cubic_bezier(GNOME_OUT_BEZIER, t),
+            Ease::FluentDecelerate => cubic_bezier(FLUENT_DECELERATE_BEZIER, t),
+            Ease::FluentAccelerate => cubic_bezier(FLUENT_ACCELERATE_BEZIER, t),
+            Ease::KdeOut => cubic_bezier(KDE_OUT_BEZIER, t),
         }
+    }
+
+    /// The idiomatic ease-out curve for the active OS skin.
+    pub fn for_tokens(t: &Tokens) -> Self {
+        if t.gnome_flat {
+            Ease::GnomeOut
+        } else if t.windows_fluent {
+            Ease::FluentDecelerate
+        } else if t.kde_flat {
+            Ease::KdeOut
+        } else {
+            Ease::OutCubic
+        }
+    }
+}
+
+/// Hover transition duration in ms for the active OS skin.
+pub fn hover_duration_ms(t: &Tokens) -> f32 {
+    if t.windows_fluent {
+        83.0_f32
+    } else if t.kde_flat {
+        150.0_f32
+    } else if t.gnome_flat {
+        200.0_f32
+    } else {
+        120.0_f32
+    }
+}
+
+/// Switch / selection transition duration in ms for the active OS skin.
+pub fn select_duration_ms(t: &Tokens) -> f32 {
+    if t.windows_fluent {
+        167.0_f32
+    } else if t.kde_flat {
+        150.0_f32
+    } else if t.gnome_flat {
+        200.0_f32
+    } else {
+        180.0_f32
+    }
+}
+
+/// Critically damped spring (no overshoot; closed-form exact for any `dt`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spring {
+    pub pos: f32,
+    pub vel: f32,
+}
+
+impl Spring {
+    pub const OMEGA: f32 = 22.0_f32;
+
+    pub const fn at(pos: f32) -> Self {
+        Self { pos, vel: 0.0_f32 }
+    }
+
+    pub fn step(&mut self, target: f32, dt: f32, omega: f32, reduced: bool) {
+        if reduced || !dt.is_finite() || dt <= 0.0_f32 {
+            if reduced {
+                *self = Self::at(target);
+            }
+            return;
+        }
+        let a = self.pos - target;
+        let b = self.vel + omega * a;
+        let e = (-omega * dt).exp();
+        self.pos = target + (a + b * dt) * e;
+        self.vel = (self.vel - omega * b * dt) * e;
+    }
+
+    pub fn settled(&self, target: f32, eps: f32) -> bool {
+        (self.pos - target).abs() <= eps && self.vel.abs() <= eps * 4.0_f32
     }
 }
 
@@ -90,7 +222,7 @@ impl Default for LookKnobs {
     }
 }
 
-/// Smooth scalar transition component (e.g. hover glow, switch thumb, disclosure chevron).
+/// Smooth scalar transition component (hover fill, switch thumb slide, disclosure chevron).
 /// Respects `UiTheme::reduced_motion()` by snapping immediately to `target`.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct UiTransition {
@@ -110,8 +242,17 @@ impl UiTransition {
         }
     }
 
+    pub fn with_ease(mut self, ease: Ease) -> Self {
+        self.ease = ease;
+        self
+    }
+
     pub fn value(&self) -> f32 {
         self.ease.sample(self.current)
+    }
+
+    pub fn is_animating(&self) -> bool {
+        (self.current - self.target).abs() > 1e-4_f32
     }
 
     pub fn step(&mut self, dt_secs: f32, reduced_motion: bool) {
@@ -128,25 +269,41 @@ impl UiTransition {
     }
 }
 
+/// Resource reporting whether any [`UiTransition`] moved on the last frame (so reactive apps keep animating).
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct ActiveTransitions(pub bool);
+
+/// System set in [`Update`] where [`MotionPlugin`] advances [`UiTransition`] components and
+/// updates [`ActiveTransitions`].
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MotionTickSet;
+
 /// Plugin advancing [`UiTransition`] components each frame.
 pub struct MotionPlugin;
 
 impl Plugin for MotionPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, tick_transitions);
+        app.init_resource::<ActiveTransitions>()
+            .add_systems(Update, tick_transitions.in_set(MotionTickSet));
     }
 }
 
-fn tick_transitions(
-    time: Option<Res<Time>>,
+pub(crate) fn tick_transitions(
+    time: Option<Res<Time<Real>>>,
     theme: Res<crate::theme::UiTheme>,
+    mut active: ResMut<ActiveTransitions>,
     mut q: Query<&mut UiTransition>,
 ) {
-    let dt = time.map_or(0.016_f32, |t| t.delta_secs());
+    let dt = time.map_or(0.016_f32, |t| t.delta_secs().min(0.1_f32));
     let reduced = theme.reduced_motion();
+    let mut any = false;
     for mut tr in &mut q {
-        if (tr.current - tr.target).abs() > 1e-4_f32 {
+        if tr.is_animating() {
             tr.step(dt, reduced);
+            if tr.is_animating() {
+                any = true;
+            }
         }
     }
+    active.0 = any;
 }

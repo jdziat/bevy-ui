@@ -86,6 +86,13 @@ struct MenuRowBinding {
     id: String,
 }
 
+#[derive(Component, Clone, Copy, Debug)]
+struct MenuRowInk {
+    row: Entity,
+    base_color: TokenColor,
+    is_shortcut: bool,
+}
+
 #[derive(Component)]
 struct MenuRoot;
 
@@ -151,12 +158,12 @@ impl UiMenu {
                         let mut row = p.spawn((
                             Node {
                                 width: Val::Percent(100.0_f32),
-                                min_height: Val::Px(28.0_f32),
-                                padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(4.0_f32)),
+                                min_height: Val::Px(26.0_f32),
+                                padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(3.0_f32)),
                                 flex_direction: FlexDirection::Row,
                                 align_items: AlignItems::Center,
                                 justify_content: JustifyContent::SpaceBetween,
-                                column_gap: Val::Px(12.0_f32),
+                                column_gap: Val::Px(14.0_f32),
                                 border_radius: BorderRadius::all(Val::Px(5.0_f32)),
                                 ..default()
                             },
@@ -171,6 +178,7 @@ impl UiMenu {
                         if disabled {
                             row.insert(InteractionDisabled);
                         }
+                        let row_id = row.id();
                         let fg = if disabled {
                             TokenColor::TextTertiary
                         } else {
@@ -180,16 +188,45 @@ impl UiMenu {
                             r.spawn(Node {
                                 flex_direction: FlexDirection::Row,
                                 align_items: AlignItems::Center,
-                                column_gap: Val::Px(8.0_f32),
+                                column_gap: Val::Px(6.0_f32),
                                 ..default()
                             })
                             .with_children(|lhs| {
-                                if checked {
-                                    lhs.spawn(icon_node(Icon::Check, EM_SMALL, TokenColor::Accent));
-                                } else if let Some(ic) = icon {
-                                    lhs.spawn(icon_node(ic, EM_SMALL, fg));
-                                }
+                                // Left 16 px checkmark/icon column so labels stay vertically aligned (AppKit NSMenu).
+                                lhs.spawn(Node {
+                                    width: Val::Px(16.0_f32),
+                                    height: Val::Px(16.0_f32),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    ..default()
+                                })
+                                .with_children(|slot| {
+                                    if checked {
+                                        slot.spawn((
+                                            MenuRowInk {
+                                                row: row_id,
+                                                base_color: fg,
+                                                is_shortcut: false,
+                                            },
+                                            icon_node(Icon::Check, EM_SMALL, fg),
+                                        ));
+                                    } else if let Some(ic) = icon {
+                                        slot.spawn((
+                                            MenuRowInk {
+                                                row: row_id,
+                                                base_color: fg,
+                                                is_shortcut: false,
+                                            },
+                                            icon_node(ic, EM_SMALL, fg),
+                                        ));
+                                    }
+                                });
                                 lhs.spawn((
+                                    MenuRowInk {
+                                        row: row_id,
+                                        base_color: fg,
+                                        is_shortcut: false,
+                                    },
                                     Text::new(label),
                                     TextFont::default(),
                                     TextColor::WHITE,
@@ -198,6 +235,11 @@ impl UiMenu {
                             });
                             if let Some(sc) = shortcut {
                                 r.spawn((
+                                    MenuRowInk {
+                                        row: row_id,
+                                        base_color: TokenColor::TextDim,
+                                        is_shortcut: true,
+                                    },
                                     Text::new(sc),
                                     TextFont::default(),
                                     TextColor::WHITE,
@@ -220,7 +262,12 @@ impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_menu_row_activate)
             .add_observer(on_menu_escape)
-            .add_systems(PostUpdate, sync_menu_rows);
+            .add_systems(
+                PostUpdate,
+                sync_menu_rows
+                    .before(crate::theme::ThemeSyncSet)
+                    .in_set(crate::UiStyleSet),
+            );
     }
 }
 
@@ -247,19 +294,48 @@ fn on_menu_escape(
     }
 }
 
+type MenuRowQuery<'a> = (
+    Ref<'a, Hovered>,
+    Has<InteractionDisabled>,
+    &'a mut BackgroundColor,
+);
+
 fn sync_menu_rows(
     theme: Res<UiTheme>,
-    mut rows: Query<
-        (&Hovered, Has<InteractionDisabled>, &mut BackgroundColor),
-        With<MenuRowBinding>,
-    >,
+    mut rows: Query<MenuRowQuery<'_>, With<MenuRowBinding>>,
+    mut inks: Query<(Ref<MenuRowInk>, &mut TextRole)>,
 ) {
+    let theme_changed = theme.is_changed();
     let t = theme.tokens();
+    let mac = t.is_macos_family();
     for (hovered, disabled, mut bg) in &mut rows {
+        if !theme_changed && !hovered.is_changed() {
+            continue;
+        }
         bg.0 = if !disabled && hovered.get() {
-            rgb(t.hover)
+            if mac { rgb(t.accent) } else { rgb(t.hover) }
         } else {
             Color::NONE
         };
+    }
+    for (ink, mut role) in &mut inks {
+        let Ok((hovered, disabled, _)) = rows.get(ink.row) else {
+            continue;
+        };
+        if !theme_changed && !hovered.is_changed() && !ink.is_changed() {
+            continue;
+        }
+        let want = if !disabled && hovered.get() && mac {
+            if ink.is_shortcut {
+                TokenColor::Custom(crate::theme::lerp_rgb(t.accent, t.on_accent, 0.78_f32))
+            } else {
+                TokenColor::OnAccent
+            }
+        } else {
+            ink.base_color
+        };
+        if role.color != want {
+            role.color = want;
+        }
     }
 }

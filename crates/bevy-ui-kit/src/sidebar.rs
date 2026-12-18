@@ -15,8 +15,8 @@ use crate::chip::{ChipKind, UiChip};
 use crate::focus::FocusRing;
 use crate::icons::{EM_SMALL, Icon, icon_node};
 use crate::theme::{
-    FontRole, SurfaceKind, TextRole, TextSizeRole, TokenColor, UiTheme, lerp_rgb, rgb,
-    surface_floats, surface_node,
+    FontRole, SurfaceKind, TextRole, TextSizeRole, TokenColor, UiTheme, UiWindowActive, lerp_rgb,
+    rgb, surface_floats, surface_node,
 };
 
 pub const SASH_WIDTH: f32 = 8.0_f32;
@@ -85,9 +85,14 @@ pub struct UiNavRowState {
     pub selected: bool,
 }
 
+#[derive(Component, Clone, Copy, Debug)]
+struct NavRowFluentPill(Entity);
+
 /// Sidebar navigation row (`icon + label + optional subtitle/badge/status dot`).
 pub struct UiNavRow {
     pub icon: Option<Icon>,
+    /// Optional colorful rounded-square icon tile (macOS System Settings style).
+    pub icon_badge: Option<Rgb>,
     pub label: String,
     pub subtitle: Option<String>,
     pub badge: Option<String>,
@@ -99,6 +104,7 @@ impl UiNavRow {
     pub fn new(label: impl Into<String>) -> Self {
         Self {
             icon: None,
+            icon_badge: None,
             label: label.into(),
             subtitle: None,
             badge: None,
@@ -109,6 +115,12 @@ impl UiNavRow {
 
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Wrap the leading icon in a crisp 22×22 rounded-square colored badge (macOS System Settings style).
+    pub fn icon_badge(mut self, color: Rgb) -> Self {
+        self.icon_badge = Some(color);
         self
     }
 
@@ -135,6 +147,8 @@ impl UiNavRow {
     pub fn spawn_in(self, parent: &mut ChildSpawnerCommands) -> Entity {
         let row_h = if self.subtitle.is_some() {
             WORKTREE_ROW_H
+        } else if self.icon_badge.is_some() {
+            32.0_f32
         } else {
             REPO_ROW_H
         };
@@ -151,6 +165,7 @@ impl UiNavRow {
                 column_gap: Val::Px(8.0_f32),
                 border_radius: BorderRadius::all(Val::Px(7.0_f32)),
                 overflow: Overflow::clip(),
+                position_type: PositionType::Relative,
                 ..default()
             },
             CoreButton,
@@ -163,7 +178,9 @@ impl UiNavRow {
                 selected: self.selected,
             },
         ));
+        let row_entity = cmd.id();
         let icon = self.icon;
+        let icon_badge = self.icon_badge;
         let dot = self.dot;
         let label = self.label;
         let subtitle = self.subtitle;
@@ -171,6 +188,19 @@ impl UiNavRow {
         let selected = self.selected;
 
         cmd.with_children(|row| {
+            // Windows 11 Fluent NavigationView 3 x 16 vertical accent pill (shown only on Windows Fluent when selected).
+            row.spawn((
+                NavRowFluentPill(row_entity),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(3.0_f32),
+                    width: Val::Px(3.0_f32),
+                    height: Val::Px(16.0_f32),
+                    border_radius: BorderRadius::all(Val::Px(999.0_f32)),
+                    ..default()
+                },
+                BackgroundColor(Color::NONE),
+            ));
             row.spawn(Node {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
@@ -191,15 +221,37 @@ impl UiNavRow {
                     ));
                 }
                 if let Some(ic) = icon {
-                    left.spawn(icon_node(
-                        ic,
-                        EM_SMALL,
-                        if selected {
-                            TokenColor::Accent
-                        } else {
-                            TokenColor::TextDim
-                        },
-                    ));
+                    if let Some(tile_bg) = icon_badge {
+                        left.spawn((
+                            Node {
+                                width: Val::Px(22.0_f32),
+                                height: Val::Px(22.0_f32),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                border_radius: BorderRadius::all(Val::Px(6.0_f32)),
+                                border: UiRect::all(Val::Px(0.5_f32)),
+                                ..default()
+                            },
+                            BackgroundColor(rgb(tile_bg)),
+                            BorderColor::all(Color::srgba(1.0_f32, 1.0_f32, 1.0_f32, 0.16_f32)),
+                            children![
+                                icon_node(ic, 12.5_f32, TokenColor::Custom([255, 255, 255]),)
+                            ],
+                        ));
+                    } else {
+                        left.spawn((
+                            NavRowIcon(row_entity),
+                            icon_node(
+                                ic,
+                                EM_SMALL,
+                                if selected {
+                                    TokenColor::Accent
+                                } else {
+                                    TokenColor::TextDim
+                                },
+                            ),
+                        ));
+                    }
                 }
                 left.spawn(Node {
                     flex_direction: FlexDirection::Column,
@@ -210,6 +262,7 @@ impl UiNavRow {
                 })
                 .with_children(|col| {
                     col.spawn((
+                        NavRowLabel(row_entity),
                         Text::new(label),
                         TextLayout::new_with_linebreak(LineBreak::NoWrap),
                         TextFont::default(),
@@ -226,6 +279,7 @@ impl UiNavRow {
                     ));
                     if let Some(sub) = subtitle {
                         col.spawn((
+                            NavRowSubtitle(row_entity),
                             Text::new(sub),
                             TextLayout::new_with_linebreak(LineBreak::NoWrap),
                             TextFont::default(),
@@ -383,7 +437,12 @@ impl Plugin for SidebarPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_sidebar_handle_drag_start)
             .add_observer(on_sidebar_handle_drag)
-            .add_systems(PostUpdate, sync_nav_rows);
+            .add_systems(
+                PostUpdate,
+                sync_nav_rows
+                    .before(crate::theme::ThemeSyncSet)
+                    .in_set(crate::UiStyleSet),
+            );
     }
 }
 
@@ -414,23 +473,166 @@ fn on_sidebar_handle_drag(
     }
 }
 
+#[derive(Component, Clone, Copy, Debug)]
+struct NavRowIcon(Entity);
+
+#[derive(Component, Clone, Copy, Debug)]
+struct NavRowLabel(Entity);
+
+#[derive(Component, Clone, Copy, Debug)]
+struct NavRowSubtitle(Entity);
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_nav_rows(
     theme: Res<UiTheme>,
-    mut rows: Query<(&UiNavRowState, &Hovered, &mut BackgroundColor)>,
+    window_active: Option<Res<UiWindowActive>>,
+    mut rows: Query<
+        (
+            Ref<UiNavRowState>,
+            Ref<Hovered>,
+            &mut BackgroundColor,
+            &mut Node,
+        ),
+        Without<NavRowFluentPill>,
+    >,
+    mut pills: Query<(Ref<NavRowFluentPill>, &mut BackgroundColor), Without<UiNavRowState>>,
+    mut nav_icons: Query<
+        (Ref<NavRowIcon>, &mut TextRole),
+        (Without<NavRowLabel>, Without<NavRowSubtitle>),
+    >,
+    mut nav_labels: Query<
+        (Ref<NavRowLabel>, &mut TextRole),
+        (Without<NavRowIcon>, Without<NavRowSubtitle>),
+    >,
+    mut nav_subtitles: Query<
+        (Ref<NavRowSubtitle>, &mut TextRole),
+        (Without<NavRowIcon>, Without<NavRowLabel>),
+    >,
 ) {
+    let theme_changed = theme.is_changed();
+    let active_changed = window_active.as_ref().is_some_and(|w| w.is_changed());
+    let is_active = window_active.as_ref().is_none_or(|w| w.0);
+    let global_dirty = theme_changed || active_changed;
     let t = theme.tokens();
     let floats = surface_floats(t);
-    for (st, hovered, mut bg) in &mut rows {
+    let mac_solid_selection = floats && !t.glass_material;
+    let r = if t.gnome_flat {
+        9.0_f32
+    } else if t.windows_fluent {
+        4.0_f32
+    } else if t.kde_flat {
+        5.0_f32
+    } else {
+        7.0_f32
+    };
+    let rad = BorderRadius::all(Val::Px(r));
+    for (st, hovered, mut bg, mut node) in &mut rows {
+        if !global_dirty && !st.is_changed() && !hovered.is_changed() {
+            continue;
+        }
+        if node.border_radius != rad {
+            node.border_radius = rad;
+        }
         bg.0 = if st.selected {
-            rgb(if floats {
-                lerp_rgb(t.panel_top, t.accent, 0.22_f32)
+            rgb(if mac_solid_selection {
+                if is_active {
+                    t.accent
+                } else {
+                    t.selection_inactive
+                }
+            } else if floats {
+                lerp_rgb(
+                    t.panel_top,
+                    t.accent,
+                    if is_active { 0.28_f32 } else { 0.14_f32 },
+                )
+            } else if t.windows_fluent {
+                t.hover
+            } else if t.kde_flat {
+                lerp_rgb(
+                    t.dune,
+                    t.accent,
+                    if t.scheme == bevy_ui_core::tokens::Scheme::Light {
+                        0.22_f32
+                    } else {
+                        0.30_f32
+                    },
+                )
             } else {
                 t.selection
             })
         } else if hovered.get() {
-            rgb(t.hover)
+            rgb(if t.kde_flat {
+                lerp_rgb(t.dune, t.accent, 0.10_f32)
+            } else {
+                t.hover
+            })
         } else {
             Color::NONE
         };
+    }
+    for (pill, mut pbg) in &mut pills {
+        let Ok((st, ..)) = rows.get(pill.0) else {
+            continue;
+        };
+        if !global_dirty && !st.is_changed() && !pill.is_changed() {
+            continue;
+        }
+        let show = t.windows_fluent && st.selected;
+        pbg.0 = if show { rgb(t.accent) } else { Color::NONE };
+    }
+    for (ic, mut role) in &mut nav_icons {
+        if let Ok((st, ..)) = rows.get(ic.0)
+            && (global_dirty || st.is_changed() || ic.is_changed())
+        {
+            let want = if st.selected {
+                if mac_solid_selection && is_active {
+                    TokenColor::OnAccent
+                } else {
+                    TokenColor::Accent
+                }
+            } else {
+                TokenColor::TextDim
+            };
+            if role.color != want {
+                role.color = want;
+            }
+        }
+    }
+    for (lbl, mut role) in &mut nav_labels {
+        if let Ok((st, ..)) = rows.get(lbl.0)
+            && (global_dirty || st.is_changed() || lbl.is_changed())
+        {
+            let want_font = if st.selected {
+                FontRole::Semibold
+            } else {
+                FontRole::Ui
+            };
+            let want_color = if st.selected && mac_solid_selection && is_active {
+                TokenColor::OnAccent
+            } else {
+                TokenColor::Text
+            };
+            if role.font != want_font {
+                role.font = want_font;
+            }
+            if role.color != want_color {
+                role.color = want_color;
+            }
+        }
+    }
+    for (sub, mut role) in &mut nav_subtitles {
+        if let Ok((st, ..)) = rows.get(sub.0)
+            && (global_dirty || st.is_changed() || sub.is_changed())
+        {
+            let want_color = if st.selected && mac_solid_selection && is_active {
+                TokenColor::Custom(lerp_rgb(t.accent, t.on_accent, 0.84_f32))
+            } else {
+                TokenColor::TextDim
+            };
+            if role.color != want_color {
+                role.color = want_color;
+            }
+        }
     }
 }

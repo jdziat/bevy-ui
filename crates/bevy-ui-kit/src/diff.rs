@@ -865,133 +865,161 @@ pub fn spawn_diff(
 ) -> Entity {
     let mono = fonts.mono.clone();
     let palette = colors(t);
-    parent
-        .spawn(surface_node(
-            SurfaceKind::Code,
-            Node {
-                width: Val::Percent(100.0_f32),
-                padding: UiRect::all(Val::Px(CONTAINER_PAD)),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(2.0_f32),
-                border: UiRect::all(Val::Px(1.0_f32)),
-                overflow: Overflow::clip(),
+    let mut cmd = parent.spawn(surface_node(
+        SurfaceKind::Code,
+        Node {
+            width: Val::Percent(100.0_f32),
+            padding: UiRect::all(Val::Px(CONTAINER_PAD)),
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(2.0_f32),
+            border: UiRect::all(Val::Px(1.0_f32)),
+            overflow: if opts.wrap {
+                Overflow::clip()
+            } else {
+                Overflow {
+                    x: OverflowAxis::Scroll,
+                    y: OverflowAxis::Clip,
+                }
+            },
+            ..default()
+        },
+    ));
+    if !opts.wrap {
+        cmd.insert((
+            ScrollPosition::default(),
+            crate::scroll::UiScrollContainer {
+                horizontal: true,
                 ..default()
             },
-        ))
-        .with_children(|root| {
-            for file in files {
-                let lang = opts
-                    .highlight
-                    .then(|| Lang::from_path(file.path()))
-                    .flatten();
+        ));
+    }
+    cmd.with_children(|root| {
+        for file in files {
+            let lang = opts
+                .highlight
+                .then(|| Lang::from_path(file.path()))
+                .flatten();
+            let linebreak = if opts.wrap {
+                LineBreak::WordBoundary
+            } else {
+                LineBreak::NoWrap
+            };
+            root.spawn((
+                Node {
+                    width: Val::Percent(100.0_f32),
+                    padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(4.0_f32)),
+                    ..default()
+                },
+                BackgroundColor(rgb(palette.file_fill)),
+                children![(
+                    Text::new(format!("{} ({})", file.path(), file.summary())),
+                    TextLayout::new_with_linebreak(linebreak),
+                    TextFont {
+                        font: fonts.ui_semibold.clone(),
+                        font_size: type_scale::CAPTION,
+                        ..default()
+                    },
+                    TextColor(rgb(palette.file_text)),
+                )],
+            ));
+
+            for hunk in &file.hunks {
                 root.spawn((
                     Node {
                         width: Val::Percent(100.0_f32),
-                        padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(4.0_f32)),
+                        padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(3.0_f32)),
                         ..default()
                     },
-                    BackgroundColor(rgb(palette.file_fill)),
+                    BackgroundColor(rgb(palette.note_fill)),
                     children![(
-                        Text::new(format!("{} ({})", file.path(), file.summary())),
+                        Text::new(hunk.header()),
+                        TextLayout::new_with_linebreak(linebreak),
                         TextFont {
-                            font: fonts.ui_semibold.clone(),
+                            font: mono.clone(),
                             font_size: type_scale::CAPTION,
                             ..default()
                         },
-                        TextColor(rgb(palette.file_text)),
+                        TextColor(rgb(palette.note_text)),
                     )],
                 ));
 
-                for hunk in &file.hunks {
-                    root.spawn((
+                let mut lex = State::Normal;
+                for line in &hunk.lines {
+                    let bg = row_bg(line.kind, t);
+                    let shown = display_text(&line.text);
+                    let ax_label = format!("{} {}", line.kind.word(), shown);
+                    let num_prefix = if opts.line_numbers {
+                        let old_s = line
+                            .old_no
+                            .map_or_else(|| "    ".into(), |n| format!("{n:4}"));
+                        let new_s = line
+                            .new_no
+                            .map_or_else(|| "    ".into(), |n| format!("{n:4}"));
+                        format!("{old_s} {new_s} {} ", line.kind.marker())
+                    } else {
+                        format!("{} ", line.kind.marker())
+                    };
+                    let spans = match lang {
+                        Some(l) => highlight::highlight_line(l, &shown, &mut lex),
+                        None => vec![highlight::Span {
+                            range: 0..shown.len(),
+                            kind: TokenKind::Plain,
+                        }],
+                    };
+                    let mut row = root.spawn((
                         Node {
                             width: Val::Percent(100.0_f32),
-                            padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(3.0_f32)),
+                            padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(1.0_f32)),
                             ..default()
                         },
-                        BackgroundColor(rgb(palette.note_fill)),
-                        children![(
-                            Text::new(hunk.header()),
+                        BackgroundColor(rgb(bg)),
+                        crate::a11y::ax_node(accesskit::Role::GenericContainer, ax_label),
+                    ));
+                    let linebreak = if opts.wrap {
+                        LineBreak::WordBoundary
+                    } else {
+                        LineBreak::NoWrap
+                    };
+                    row.with_children(|r| {
+                        let mut txt = r.spawn((
+                            Text::default(),
+                            TextLayout::new_with_linebreak(linebreak),
                             TextFont {
                                 font: mono.clone(),
                                 font_size: type_scale::CAPTION,
                                 ..default()
                             },
-                            TextColor(rgb(palette.note_text)),
-                        )],
-                    ));
-
-                    let mut lex = State::Normal;
-                    for line in &hunk.lines {
-                        let bg = row_bg(line.kind, t);
-                        let shown = display_text(&line.text);
-                        let ax_label = format!("{} {}", line.kind.word(), shown);
-                        let num_prefix = if opts.line_numbers {
-                            let old_s = line
-                                .old_no
-                                .map_or_else(|| "    ".into(), |n| format!("{n:4}"));
-                            let new_s = line
-                                .new_no
-                                .map_or_else(|| "    ".into(), |n| format!("{n:4}"));
-                            format!("{old_s} {new_s} {} ", line.kind.marker())
-                        } else {
-                            format!("{} ", line.kind.marker())
-                        };
-                        let spans = match lang {
-                            Some(l) => highlight::highlight_line(l, &shown, &mut lex),
-                            None => vec![highlight::Span {
-                                range: 0..shown.len(),
-                                kind: TokenKind::Plain,
-                            }],
-                        };
-                        let mut row = root.spawn((
-                            Node {
-                                width: Val::Percent(100.0_f32),
-                                padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(1.0_f32)),
-                                ..default()
-                            },
-                            BackgroundColor(rgb(bg)),
-                            crate::a11y::ax_node(accesskit::Role::GenericContainer, ax_label),
+                            TextColor(rgb(t.code_text)),
                         ));
-                        row.with_children(|r| {
-                            let mut txt = r.spawn((
-                                Text::default(),
+                        txt.with_children(|sp| {
+                            sp.spawn((
+                                TextSpan::new(num_prefix),
                                 TextFont {
                                     font: mono.clone(),
                                     font_size: type_scale::CAPTION,
                                     ..default()
                                 },
-                                TextColor(rgb(t.code_text)),
+                                TextColor(rgb(marker_color(line.kind, t))),
                             ));
-                            txt.with_children(|sp| {
+                            for s in spans {
+                                let col = highlight::color(s.kind, t);
                                 sp.spawn((
-                                    TextSpan::new(num_prefix),
+                                    TextSpan::new(shown[s.range].to_string()),
                                     TextFont {
                                         font: mono.clone(),
                                         font_size: type_scale::CAPTION,
                                         ..default()
                                     },
-                                    TextColor(rgb(marker_color(line.kind, t))),
+                                    TextColor(rgb(col)),
                                 ));
-                                for s in spans {
-                                    let col = highlight::color(s.kind, t);
-                                    sp.spawn((
-                                        TextSpan::new(shown[s.range].to_string()),
-                                        TextFont {
-                                            font: mono.clone(),
-                                            font_size: type_scale::CAPTION,
-                                            ..default()
-                                        },
-                                        TextColor(rgb(col)),
-                                    ));
-                                }
-                            });
+                            }
                         });
-                    }
+                    });
                 }
             }
-        })
-        .id()
+        }
+    })
+    .id()
 }
 
 #[cfg(test)]

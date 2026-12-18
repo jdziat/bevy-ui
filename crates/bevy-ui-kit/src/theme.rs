@@ -37,7 +37,8 @@ pub fn bundled_semibold_bytes(skin: Skin) -> &'static [u8] {
     match skin {
         Skin::MacOs => INTER_SEMIBOLD_FONT,
         Skin::Windows => SELAWIK_SEMIBOLD_FONT,
-        Skin::Gnome => SEMIBOLD_FONT,
+        // Adwaita Sans is Inter-derived; pairing it with Inter SemiBold keeps one cohesive family (g2-gnome 3.3).
+        Skin::Gnome => INTER_SEMIBOLD_FONT,
         Skin::Kde => NOTO_BOLD_FONT,
     }
 }
@@ -122,7 +123,7 @@ pub struct UiFonts {
 }
 
 impl UiFonts {
-    /// Load bundled fonts for `skin` into `fonts` asset storage.
+    /// Load bundled fonts for `skin` into `fonts` asset storage (100% cross-OS deterministic).
     pub fn load_bundled(fonts: &mut Assets<Font>, skin: Skin) -> Self {
         let load = |fonts: &mut Assets<Font>, bytes: &[u8]| -> Handle<Font> {
             Font::try_from_bytes(bytes.to_vec())
@@ -189,6 +190,18 @@ impl UiFonts {
     }
 }
 
+/// Tracks whether the application's primary window is currently the key/focused OS window.
+/// On macOS, non-key windows dim sidebar/table selections to `selection_inactive`, dim primary
+/// buttons to neutral bevels, and dim traffic lights to grey (matching native AppKit).
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UiWindowActive(pub bool);
+
+impl Default for UiWindowActive {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
 /// Active theme resource driving all reactive native Bevy UI widgets.
 #[derive(Resource, Clone, Debug)]
 pub struct UiTheme {
@@ -242,14 +255,57 @@ impl UiTheme {
     }
 
     pub fn font_size(&self, role: TextSizeRole) -> f32 {
-        let base = match role {
-            TextSizeRole::Micro => type_scale::MICRO,
-            TextSizeRole::Caption => type_scale::CAPTION,
-            TextSizeRole::Body => type_scale::BODY,
-            TextSizeRole::Title => type_scale::TITLE,
-            TextSizeRole::Heading => type_scale::HEADING,
-            TextSizeRole::Display => type_scale::DISPLAY,
-            TextSizeRole::Fixed(px) => return px,
+        let t = &self.look.tokens;
+        let base = if t.is_macos_family() {
+            match role {
+                TextSizeRole::Micro => 11.0_f32,
+                TextSizeRole::Caption => 11.5_f32,
+                TextSizeRole::Body => 13.0_f32,
+                TextSizeRole::Title => 15.0_f32,
+                TextSizeRole::Heading => 20.0_f32,
+                TextSizeRole::Display => 26.0_f32,
+                TextSizeRole::Fixed(px) => return px,
+            }
+        } else if t.gnome_flat {
+            match role {
+                TextSizeRole::Micro => 12.0_f32,
+                TextSizeRole::Caption => 13.5_f32,
+                TextSizeRole::Body => 15.0_f32,
+                TextSizeRole::Title => 15.0_f32,
+                TextSizeRole::Heading => 20.0_f32,
+                TextSizeRole::Display => 26.0_f32,
+                TextSizeRole::Fixed(px) => return px,
+            }
+        } else if t.windows_fluent {
+            match role {
+                TextSizeRole::Micro => 11.0_f32,
+                TextSizeRole::Caption => 12.0_f32,
+                TextSizeRole::Body => 14.0_f32,
+                TextSizeRole::Title => 16.0_f32,
+                TextSizeRole::Heading => 20.0_f32,
+                TextSizeRole::Display => 28.0_f32,
+                TextSizeRole::Fixed(px) => return px,
+            }
+        } else if t.kde_flat {
+            match role {
+                TextSizeRole::Micro => 11.0_f32,
+                TextSizeRole::Caption => 12.0_f32,
+                TextSizeRole::Body => 13.0_f32,
+                TextSizeRole::Title => 14.0_f32,
+                TextSizeRole::Heading => 18.0_f32,
+                TextSizeRole::Display => 24.0_f32,
+                TextSizeRole::Fixed(px) => return px,
+            }
+        } else {
+            match role {
+                TextSizeRole::Micro => type_scale::MICRO,
+                TextSizeRole::Caption => type_scale::CAPTION,
+                TextSizeRole::Body => type_scale::BODY,
+                TextSizeRole::Title => type_scale::TITLE,
+                TextSizeRole::Heading => type_scale::HEADING,
+                TextSizeRole::Display => type_scale::DISPLAY,
+                TextSizeRole::Fixed(px) => return px,
+            }
         };
         self.scaled_px(base)
     }
@@ -347,8 +403,8 @@ pub fn surface_floats(t: &Tokens) -> bool {
 pub fn ground_rgb(t: &Tokens) -> Rgb {
     if surface_floats(t) {
         match t.scheme {
-            Scheme::Dark => lerp_rgb(t.app_bg, [0, 0, 0], 0.48_f32),
-            Scheme::Light => lerp_rgb(t.app_bg, [0, 0, 0], 0.04_f32),
+            Scheme::Dark => lerp_rgb(t.app_bg, [0, 0, 0], 0.28_f32),
+            Scheme::Light => lerp_rgb(t.app_bg, [0, 0, 0], 0.035_f32),
         }
     } else {
         t.app_bg
@@ -364,10 +420,18 @@ pub fn capsule_fill_rgb(t: &Tokens) -> Rgb {
     lerp_rgb(t.card, t.text, 0.05_f32)
 }
 
-/// Subtle glass rim stroke colour.
+/// Subtle glass/OS rim stroke colour (restrained hairlines instead of harsh boxes).
 pub fn rim_color(t: &Tokens) -> Color {
     if t.glass_material || t.is_macos_family() {
-        rgba(t.edge)
+        match t.scheme {
+            Scheme::Dark => Color::srgba(1.0_f32, 1.0_f32, 1.0_f32, 0.11_f32),
+            Scheme::Light => Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.09_f32),
+        }
+    } else if t.windows_fluent {
+        match t.scheme {
+            Scheme::Dark => Color::srgba(1.0_f32, 1.0_f32, 1.0_f32, 0.07_f32),
+            Scheme::Light => Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.08_f32),
+        }
     } else {
         rgb(t.line)
     }
@@ -376,15 +440,15 @@ pub fn rim_color(t: &Tokens) -> Color {
 /// Standard panel elevation shadow for floating surfaces and popovers.
 pub fn panel_shadow(t: &Tokens, elevation: f32) -> BoxShadow {
     let alpha = match t.scheme {
-        Scheme::Dark => (0.35_f32 * elevation).min(0.65_f32),
-        Scheme::Light => (0.14_f32 * elevation).min(0.30_f32),
+        Scheme::Dark => (0.38_f32 * elevation).min(0.68_f32),
+        Scheme::Light => (0.13_f32 * elevation).min(0.28_f32),
     };
     BoxShadow(vec![ShadowStyle {
         color: Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, alpha),
         x_offset: Val::Px(0.0_f32),
-        y_offset: Val::Px(4.0_f32 * elevation),
+        y_offset: Val::Px(5.0_f32 * elevation),
         spread_radius: Val::Px(0.0_f32),
-        blur_radius: Val::Px(14.0_f32 * elevation),
+        blur_radius: Val::Px(18.0_f32 * elevation),
     }])
 }
 
@@ -630,6 +694,11 @@ pub fn surface_node(kind: SurfaceKind, node: Node) -> impl Bundle {
     )
 }
 
+/// Internal system set for [`ThemePlugin`] `PostUpdate` role syncing so downstream systems
+/// (e.g. `status_strip`) that override `TextColor` run deterministically after `sync_text_roles`.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct ThemeSyncSet;
+
 /// Plugin registering reactive theme/font/surface synchronization systems.
 pub struct ThemePlugin;
 
@@ -637,7 +706,8 @@ impl Plugin for ThemePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<UiTheme>()
             .init_resource::<UiFonts>()
-            .add_systems(Startup, init_bundled_fonts)
+            .init_resource::<UiWindowActive>()
+            .add_systems(PreStartup, init_bundled_fonts)
             .add_systems(
                 PostUpdate,
                 (
@@ -646,7 +716,9 @@ impl Plugin for ThemePlugin {
                     sync_text_roles,
                     sync_radius_roles,
                     sync_surface_styles,
-                ),
+                )
+                    .in_set(ThemeSyncSet)
+                    .in_set(crate::UiStyleSet),
             );
     }
 }
@@ -739,47 +811,121 @@ fn sync_surface_styles(theme: Res<UiTheme>, mut q: Query<SurfaceQueryItem<'_>>) 
                 }
             }
             SurfaceKind::FloatingPanel => {
-                bg.0 = rgb(t.panel_top);
-                *border = BorderColor::all(rim_color(t));
-                node.border_radius = BorderRadius::all(Val::Px(if surface_floats(t) {
-                    t.r_panel.max(10.0_f32)
+                if surface_floats(t) {
+                    bg.0 = rgb(t.panel_top);
+                    *border = BorderColor::all(rim_color(t));
+                    node.border = UiRect::all(Val::Px(1.0_f32));
+                    node.border_radius = BorderRadius::all(Val::Px(12.0_f32));
+                    if let Some(mut s) = shadow {
+                        *s = panel_shadow(t, 0.65_f32);
+                    }
+                } else if t.windows_fluent {
+                    // WinUI 3 NavigationView pane sits directly on the Mica base with no border or shadow.
+                    bg.0 = rgb(t.app_bg);
+                    *border = BorderColor::all(Color::NONE);
+                    node.border = UiRect::ZERO;
+                    node.border_radius = BorderRadius::all(Val::Px(0.0_f32));
+                    if let Some(mut s) = shadow {
+                        s.0.clear();
+                    }
                 } else {
-                    0.0_f32
-                }));
-                if let Some(mut s) = shadow {
-                    *s = if surface_floats(t) {
-                        panel_shadow(t, 0.7_f32)
-                    } else {
-                        BoxShadow::default()
-                    };
+                    // GNOME & KDE flat sidebar: dune fill with a single 1 px right separator.
+                    bg.0 = rgb(t.dune);
+                    *border = BorderColor::all(rgb(t.line));
+                    node.border = UiRect::right(Val::Px(1.0_f32));
+                    node.border_radius = BorderRadius::all(Val::Px(0.0_f32));
+                    if let Some(mut s) = shadow {
+                        s.0.clear();
+                    }
                 }
             }
             SurfaceKind::Card => {
                 bg.0 = rgb(t.card);
-                *border = BorderColor::all(rim_color(t));
-                node.border_radius = BorderRadius::all(Val::Px(t.r_card));
+                *border = BorderColor::all(if t.is_macos_family() && t.scheme == Scheme::Light {
+                    Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.08_f32)
+                } else {
+                    rim_color(t)
+                });
+                let r = if t.gnome_flat {
+                    12.0_f32
+                } else if t.windows_fluent {
+                    8.0_f32
+                } else if t.kde_flat {
+                    5.0_f32
+                } else if t.is_macos_family() {
+                    10.0_f32
+                } else {
+                    t.r_card
+                };
+                node.border_radius = BorderRadius::all(Val::Px(r));
                 if let Some(mut s) = shadow {
                     *s = if surface_floats(t) {
-                        panel_shadow(t, 0.5_f32)
+                        panel_shadow(
+                            t,
+                            if t.scheme == Scheme::Light {
+                                0.22_f32
+                            } else {
+                                0.35_f32
+                            },
+                        )
                     } else {
                         BoxShadow::default()
                     };
                 }
             }
             SurfaceKind::Capsule => {
-                bg.0 = rgb(capsule_fill_rgb(t));
-                *border = BorderColor::all(rim_color(t));
-                node.border_radius = BorderRadius::all(Val::Px(999.0_f32));
+                if t.gnome_flat {
+                    bg.0 = rgb(crate::controls::fg_wash(t, t.app_bg, 0.09_f32));
+                    *border = BorderColor::all(Color::NONE);
+                    node.border_radius = BorderRadius::all(Val::Px(9.0_f32));
+                } else if t.windows_fluent {
+                    bg.0 = rgb(t.input);
+                    *border = BorderColor::all(rgb(crate::controls::windows_control_edge(t)));
+                    node.border_radius = BorderRadius::all(Val::Px(4.0_f32));
+                } else if t.kde_flat {
+                    bg.0 = rgb(t.card);
+                    *border = BorderColor::all(rgb(t.line));
+                    node.border_radius = BorderRadius::all(Val::Px(5.0_f32));
+                } else {
+                    bg.0 = rgb(capsule_fill_rgb(t));
+                    *border = BorderColor::all(rim_color(t));
+                    node.border_radius = BorderRadius::all(Val::Px(999.0_f32));
+                }
                 if let Some(mut s) = shadow {
                     s.0.clear();
                 }
             }
             SurfaceKind::Popover => {
                 bg.0 = rgb(t.card);
-                *border = BorderColor::all(rgb(t.border));
-                node.border_radius = BorderRadius::all(Val::Px(t.r_panel.max(8.0_f32)));
+                *border = BorderColor::all(if t.is_macos_family() {
+                    match t.scheme {
+                        Scheme::Dark => Color::srgba(1.0_f32, 1.0_f32, 1.0_f32, 0.14_f32),
+                        Scheme::Light => Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.12_f32),
+                    }
+                } else {
+                    rim_color(t)
+                });
+                let r = if t.is_macos_family() {
+                    10.0_f32
+                } else if t.gnome_flat {
+                    12.0_f32
+                } else if t.windows_fluent {
+                    8.0_f32
+                } else if t.kde_flat {
+                    6.0_f32
+                } else {
+                    t.r_panel.max(8.0_f32)
+                };
+                node.border_radius = BorderRadius::all(Val::Px(r));
                 if let Some(mut s) = shadow {
-                    *s = panel_shadow(t, 1.3_f32);
+                    *s = panel_shadow(
+                        t,
+                        if t.is_macos_family() {
+                            1.45_f32
+                        } else {
+                            1.25_f32
+                        },
+                    );
                 }
             }
             SurfaceKind::Code => {
