@@ -35,7 +35,7 @@ fn setup(mut commands: Commands, shell: Res<UiShell>) {
 | Crate | What it is |
 | --- | --- |
 | `bevy-ui-core` | The pure model: design tokens, five built-in themes, the four OS skins, user theme files (JSON, `extends`, colour expressions, validation), the `Look` resolver, geometry. No Bevy, no IO. |
-| `bevy-ui-kit` | Native Bevy 0.18 ECS widgets styled reactively from `UiTheme`: buttons, toggles (switch, checkbox, radio, segmented), sliders & steppers, text fields & multiline areas (with clipboard & IME), selects, chips, meters, dividers, disclosures, empty states, stat cards, tabs, split panes, menus, dialogs, sheets, toasts, lists, trees, tables, virtualized 100k+ row scrolling, CommonMark markdown, unified diffs and syntax highlighting, plus workspace shell pieces (`UiToolbar` with capsule/flat OS styles and clickable status pill, resizable/collapsible `sidebar` + `UiNavRow`, `UiCard`, `UiPalette`). Every widget meets the 24 px target size, renders visible focus rings, publishes AccessKit nodes, and bridges incoming AccessKit `ActionRequest`s. |
+| `bevy-ui-kit` | Native Bevy 0.18 ECS widgets styled reactively from `UiTheme` with per-OS parity (macOS Liquid Glass & Solid, GNOME 48 Adwaita, Windows 11 Fluent 2, KDE Plasma 6 Breeze): buttons (including `PreviewState` boards), toggles (spring-animated switch, checkbox, radio, segmented), sliders & steppers, text fields & search bars & multiline areas (with clipboard & IME), root-portal selects, chips, meters, dividers, disclosures, empty states, stat cards, tabs, split panes, menus, dialogs, sheets, popovers, toasts, lists, trees, tables, virtualized 100k+ row scrolling, CommonMark markdown, unified diffs (`DiffOptions::wrap`) and syntax highlighting, grouped `UiClusterBar`s, `UiStatusStrip` fleet bars, `UiSettingsGroup` / `UiSettingsRow` / `spawn_skin_swatch`, searchable `UiKeySheet` shortcuts modal, flagship `UiDataView` (search, facets, sort, page-scoped bulk selection, pagination, density, loading/empty/error states), plus workspace shell pieces (`UiToolbar`, resizable/collapsible `sidebar` + `UiNavRow`, `UiCard`, `UiPalette`). Every widget meets the 24 px target size, renders two-tone accessible focus rings (WCAG 1.4.11), publishes live AccessKit state, and bridges incoming AccessKit `ActionRequest`s. |
 | `bevy-ui-app` | The Bevy plugin that ties them to a window (`UiShell`, live OS prefs, theme hot reload, `UiScale` zoom, window/sidebar persistence, native OS chrome, and native file dialogs). |
 
 ## What the plugin does
@@ -46,11 +46,7 @@ fn setup(mut commands: Commands, shell: Res<UiShell>) {
   without a restart. (macOS: `defaults`; Windows: `reg query`; Linux: the settings portal, then `gsettings`, then KDE's config.)
 - **User themes.** `<config dir>/<app>/themes/*.json`, hot reloaded; a save that does not parse keeps the last good version.
   See [docs/theming.md](docs/theming.md).
-- **Window chrome.** `ChromeMode::Auto` keeps the OS frame on macOS (a unified transparent title bar) and Windows, and draws the
-  skin's own header bar on Linux, with drag, double click to maximise, resize edges and named controls for screen readers.
-  `ChromeMode::Unified` makes the app's own toolbar the title bar (`chrome::spawn_toolbar`): on macOS it keeps the native transparent
-  full-size title bar with real system traffic lights; elsewhere it embeds the skin's window controls, drags the window by the
-  toolbar's bare parts and maximises on a double click.
+- **Window chrome (100% cross-OS portable).** `ChromeMode::Auto` resolves to `Custom` on every OS, drawing the active skin's header bar in pure Bevy ECS (macOS traffic lights with simultaneous `×`/`−`/`+` hover glyphs and inactive-window dimming, Windows 11 Fluent caption buttons, GNOME Adwaita round discs, KDE Breeze buttons) with drag-move, double-click maximise, edge resize, and AccessKit labels — so the macOS skin renders identically on Linux and Windows, and vice versa. `ChromeMode::Unified` embeds those live-swapping ECS controls directly inside the app's `UiToolbar`, while `ChromeMode::Native` remains available as an explicit opt-in for OS-drawn frames.
 - **Remembers the window & sidebars** (size, position, maximised, sidebar width and collapsed state) and keeps windows on a monitor that still exists.
 - **Native file dialogs** (feature `dialogs`, on by default): the platform's panels on macOS and Windows, the desktop portal on Linux.
   A missing portal is an error you can show, not a hang.
@@ -66,9 +62,12 @@ Fedora: `libxkbcommon-x11`). A Wayland-only session does not need it.
 
 ```sh
 cargo run -p bevy-ui-app --example hello     # the smallest app
-cargo run -p bevy-ui-app --example gallery   # every widget, with a live Appearance sheet
+cargo run -p bevy-ui-app --example gallery   # every widget + state board, live OS switcher, popover, key sheet, Appearance sheet
 cargo run -p bevy-ui-app --example notes     # a small complete app: list, editor, dialogs, toasts with Undo
-cargo run -p bevy-ui-app --example shell     # a Prowl-style window: toolbar, sidebar, session tabs, canvas of cards, Cmd/Ctrl+K palette
+cargo run -p bevy-ui-app --example shell     # a Prowl-style window: toolbar, sidebar, session tabs, List/Canvas/Shelf views, Cmd/Ctrl+K palette, ? key sheet
+cargo run -p bevy-ui-app --example dataview  # flagship UiDataView: search syntax, facets, sort, bulk selection, pagination, density & mode toggles
+cargo run -p bevy-ui-app --example settings  # desktop Preferences window: sidebar categories, OS skin swatches, grouped settings cards
+cargo run -p bevy-ui-app --example changes   # code review / diff workbench: file list, cluster bar, live wrap toggle, syntax-highlighted diffs
 cargo run -p bevy-ui-app --example theme -- dump dark > mine.json   # start a theme
 cargo run -p bevy-ui-app --example theme -- check mine.json         # check one
 ```
@@ -99,7 +98,7 @@ Linux screen readers: Bevy does not enable `accesskit_unix` by default, so an ap
 `screen-reader` feature, which this crate turns on. Upstream `accesskit_unix` panics on its own thread when a session bus exists but the
 AT-SPI bus socket does not (a minimal container or CI runner); the app keeps running. Turn the feature off for such environments.
 
-Known gaps: the macOS global menu bar is not wired (menus are drawn inside the window). True behind-window compositor blur for the Liquid Glass themes is not yet wired, so they use translucent-looking fills and crisp rims.
+Known gaps: all menus and surfaces are rendered purely in portable Bevy ECS (no OS-native global menu bar FFI or platform compositor blur), so every skin renders identically across Linux, Windows, and macOS.
 
 ## Licence
 
