@@ -25,10 +25,13 @@ use std::time::Duration;
 
 use bevy::input_focus::InputDispatchPlugin;
 use bevy::input_focus::tab_navigation::TabNavigationPlugin;
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::Font;
 use bevy::ui_widgets::UiWidgetsPlugins;
-use bevy::window::{PrimaryWindow, WindowTheme, WindowThemeChanged};
+use bevy::window::{
+    CursorIcon, PrimaryWindow, SystemCursorIcon, WindowFocused, WindowTheme, WindowThemeChanged,
+};
 
 use bevy_ui_core::look::{Look, LookSettings, SystemPrefs};
 use bevy_ui_core::skin::Skin;
@@ -205,10 +208,6 @@ pub fn window_plugin(title: &str) -> WindowPlugin {
 /// `window_plugin` for a chosen [`ChromeMode`].
 pub fn window_plugin_for(title: &str, chrome: ChromeMode) -> WindowPlugin {
     let mode = chrome.resolve();
-    // On macOS both Native and Unified keep the OS window frame with a transparent full-size title bar:
-    // borderless NSWindows lose rounded corners, shadow, native traffic lights, and drop mouseUp events.
-    let macos_native_bar =
-        cfg!(target_os = "macos") && matches!(mode, ChromeMode::Native | ChromeMode::Unified);
     WindowPlugin {
         primary_window: Some(Window {
             title: title.to_string(),
@@ -216,11 +215,8 @@ pub fn window_plugin_for(title: &str, chrome: ChromeMode) -> WindowPlugin {
                 window_state::DEFAULT_SIZE.0 as u32,
                 window_state::DEFAULT_SIZE.1 as u32,
             ),
-            decorations: macos_native_bar
-                || !matches!(mode, ChromeMode::Custom | ChromeMode::Unified),
+            decorations: !matches!(mode, ChromeMode::Custom | ChromeMode::Unified),
             transparent: false,
-            fullsize_content_view: macos_native_bar,
-            titlebar_transparent: macos_native_bar,
             titlebar_show_title: false,
             resize_constraints: bevy::window::WindowResizeConstraints {
                 min_width: 360.0_f32,
@@ -377,9 +373,15 @@ impl Plugin for BevyUiPlugin {
                     save_settings,
                     track_maximised,
                     apply_chrome_actions,
+                    sync_window_focus,
+                    sync_cursor_icon,
                     remember_window,
                 )
                     .chain(),
+            )
+            .add_systems(
+                Update,
+                redraw_for_transitions.after(bevy_ui_kit::motion::MotionTickSet),
             );
     }
 }
@@ -444,18 +446,6 @@ fn spawn_camera_and_shell(
         .with_children(|root| {
             if mode == ChromeMode::Custom {
                 chrome::spawn_custom_titlebar(root, &title, &metrics, text_scale, maximised);
-            } else if mode == ChromeMode::Native && cfg!(target_os = "macos") {
-                // Keep top strip clear of macOS system traffic lights in Native mode.
-                root.spawn((
-                    Node {
-                        width: Val::Percent(100.0_f32),
-                        height: Val::Px(chrome::MAC_NATIVE_BAR_H),
-                        min_height: Val::Px(chrome::MAC_NATIVE_BAR_H),
-                        ..default()
-                    },
-                    BackgroundColor::default(),
-                    BgRole(TokenColor::Panel),
-                ));
             }
             content = root
                 .spawn(Node {
@@ -589,6 +579,51 @@ fn sync_theme_and_fonts(
     }
 }
 
+fn sync_window_focus(
+    mut seen_focused: Local<bool>,
+    mut events: MessageReader<WindowFocused>,
+    mut active: ResMut<bevy_ui_kit::theme::UiWindowActive>,
+    mut chrome: ResMut<WindowChrome>,
+) {
+    for ev in events.read() {
+        if ev.focused {
+            *seen_focused = true;
+            if !active.0 {
+                active.0 = true;
+            }
+            chrome.focused = true;
+        } else if *seen_focused && active.0 {
+            active.0 = false;
+            chrome.focused = false;
+        }
+    }
+}
+
+fn sync_cursor_icon(
+    mut commands: Commands,
+    windows: Query<(Entity, Option<&CursorIcon>), With<PrimaryWindow>>,
+    text_fields: Query<
+        (&Hovered, Has<bevy::ui::InteractionDisabled>),
+        With<bevy_ui_kit::field::UiTextFieldState>,
+    >,
+    sashes: Query<&Hovered, With<bevy_ui_kit::sidebar::SidebarResizeHandle>>,
+) {
+    let Ok((win_e, current)) = windows.single() else {
+        return;
+    };
+    let want = if text_fields.iter().any(|(h, disabled)| !disabled && h.get()) {
+        SystemCursorIcon::Text
+    } else if sashes.iter().any(|h| h.get()) {
+        SystemCursorIcon::ColResize
+    } else {
+        SystemCursorIcon::Default
+    };
+    let want_icon = CursorIcon::System(want);
+    if current != Some(&want_icon) {
+        commands.entity(win_e).insert(want_icon);
+    }
+}
+
 fn save_settings(settings: Res<UiSettings>, store: Res<Store>) {
     if settings.is_changed()
         && !settings.is_added()
@@ -596,6 +631,15 @@ fn save_settings(settings: Res<UiSettings>, store: Res<Store>) {
         && let Err(e) = appearance::save(path, &settings.0)
     {
         warn!("bevy-ui: could not save {}: {e}", path.display());
+    }
+}
+
+fn redraw_for_transitions(
+    active: Option<Res<bevy_ui_kit::motion::ActiveTransitions>>,
+    mut redraw: MessageWriter<bevy::window::RequestRedraw>,
+) {
+    if active.is_some_and(|a| a.0) {
+        redraw.write(bevy::window::RequestRedraw);
     }
 }
 
@@ -738,12 +782,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unified_uses_native_transparent_titlebar_on_macos_and_frameless_elsewhere() {
+    fn unified_is_portable_frameless_across_all_operating_systems() {
         let plugin = window_plugin_for("Shell", ChromeMode::Unified);
         let w = plugin.primary_window.expect("primary window");
-        assert_eq!(w.decorations, cfg!(target_os = "macos"));
-        assert_eq!(w.fullsize_content_view, cfg!(target_os = "macos"));
-        assert_eq!(w.titlebar_transparent, cfg!(target_os = "macos"));
+        assert!(!w.decorations);
         assert!(!w.titlebar_show_title);
+        let native = window_plugin_for("Shell", ChromeMode::Native);
+        assert!(native.primary_window.expect("native window").decorations);
     }
 }

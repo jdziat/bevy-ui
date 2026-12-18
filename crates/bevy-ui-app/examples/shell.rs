@@ -1,6 +1,7 @@
 //! A Prowl-style native Bevy 0.18 workspace window: Unified toolbar, collapsible/resizable floating
 //! sidebar (with O(log N) virtualized scrolling for 100,000+ rows via `SHELL_ROWS`), session tab
-//! strip, 2x2 card canvas, and Cmd/Ctrl+K command palette.
+//! strip, live List / Canvas / Shelf views (`UiStatusStrip`, diff preview, 2x2 card canvas, and
+//! inline workspace settings), Cmd/Ctrl+K command palette, and `?` / Cmd+/ keyboard shortcuts sheet.
 //!
 //! `cargo run -p bevy-ui-app --example shell`
 
@@ -9,26 +10,52 @@ use std::ops::Range;
 use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, ValueChange};
+use bevy_ui_app::core::keys::command_keys;
+use bevy_ui_app::core::skin::{Skin, SkinChoice};
 use bevy_ui_app::core::status::Activity;
+use bevy_ui_app::core::tokens::{Theme, ThemeChoice};
 use bevy_ui_app::kit::card::{UiCard, UiCardState};
+use bevy_ui_app::kit::controls::{ClusterItem, ClusterPressed, UiClusterBar};
+use bevy_ui_app::kit::diff::{DiffOptions, parse_unified, spawn_diff};
+use bevy_ui_app::kit::field::UiTextField;
 use bevy_ui_app::kit::icons::Icon;
+use bevy_ui_app::kit::keysheet::{KeySheetClosed, UiKeySheet};
 use bevy_ui_app::kit::palette::{PaletteChosen, PaletteClosed, PaletteEntry, UiPalette};
 use bevy_ui_app::kit::scroll::UiScrollArea;
+use bevy_ui_app::kit::settings::{UiSettingsGroup, UiSettingsRow};
 use bevy_ui_app::kit::sidebar::{
     AgentRow, REPO_ROW_H, SidebarResized, UiNavRow, WORKTREE_ROW_H, spawn_agent_row, spawn_sidebar,
 };
+use bevy_ui_app::kit::status_strip::{StatusCounts, StatusFilterChanged, UiStatusStrip};
 use bevy_ui_app::kit::tabs::{TabItem, UiTabStrip};
-use bevy_ui_app::kit::theme::{TextRole, TokenColor, surface_floats};
-use bevy_ui_app::kit::toggle::{Segment, UiSegmented};
+use bevy_ui_app::kit::theme::{TextRole, TokenColor, UiFonts, UiTheme, surface_floats};
+use bevy_ui_app::kit::toast::{ToastQueue, ToastTone};
+use bevy_ui_app::kit::toggle::{Segment, UiSegmented, UiToggle};
 use bevy_ui_app::kit::toolbar::{ToolbarItem, ToolbarPressed, UiToolbar};
 use bevy_ui_app::kit::virtual_list::VirtualMetrics;
 use bevy_ui_app::{
-    BevyUiPlugin, BevyUiStartup, ChromeMode, CurrentLook, UiLayout, UiShell, WindowChrome, chrome,
+    BevyUiPlugin, BevyUiStartup, ChromeMode, CurrentLook, UiLayout, UiSettings, UiShell,
+    WindowChrome, chrome,
 };
 
 const BLUE: [u8; 3] = [0x3b, 0x82, 0xf6];
 const TEAL: [u8; 3] = [0x14, 0xb8, 0xa6];
 const AMBER: [u8; 3] = [0xf5, 0x9e, 0x0b];
+
+const SHELL_DIFF: &str = "\
+diff --git a/crates/bevy-ui-kit/src/button.rs b/crates/bevy-ui-kit/src/button.rs
+--- a/crates/bevy-ui-kit/src/button.rs
++++ b/crates/bevy-ui-kit/src/button.rs
+@@ -184,7 +184,11 @@ pub fn resolve_button_visuals(
+     if t.gnome_flat {
+-        let fill = t.card;
++        let fill = match kind {
++            Kind::Primary => t.accent,
++            Kind::Destructive => t.blocked,
++            _ => fg_wash(t, t.card, 0.08),
++        };
+     }
+";
 
 enum SidebarRow {
     Repo {
@@ -111,7 +138,12 @@ struct ShellState {
     top_spacer: Entity,
     rows_host: Entity,
     bottom_spacer: Entity,
+    list_pane: Entity,
+    canvas_pane: Entity,
+    shelf_pane: Entity,
+    active_view: usize,
     palette_entity: Option<Entity>,
+    keysheet_entity: Option<Entity>,
     selected_card: usize,
     selected_row: usize,
     card_entities: Vec<Entity>,
@@ -138,7 +170,12 @@ impl Default for ShellState {
             top_spacer: Entity::PLACEHOLDER,
             rows_host: Entity::PLACEHOLDER,
             bottom_spacer: Entity::PLACEHOLDER,
+            list_pane: Entity::PLACEHOLDER,
+            canvas_pane: Entity::PLACEHOLDER,
+            shelf_pane: Entity::PLACEHOLDER,
+            active_view: 1,
             palette_entity: None,
+            keysheet_entity: None,
             selected_card: 0,
             selected_row: 2,
             card_entities: Vec::new(),
@@ -165,7 +202,12 @@ fn main() {
         .add_systems(Startup, setup.after(BevyUiStartup))
         .add_systems(
             Update,
-            (handle_shortcuts, sync_sidebar_layout, sync_virtual_rows),
+            (
+                handle_shortcuts,
+                sync_sidebar_layout,
+                sync_active_view,
+                sync_virtual_rows,
+            ),
         )
         .run();
 }
@@ -175,6 +217,8 @@ fn setup(
     mut commands: Commands,
     shell: Res<UiShell>,
     current: Res<CurrentLook>,
+    theme: Res<UiTheme>,
+    fonts: Res<UiFonts>,
     chrome_state: Res<WindowChrome>,
     mut layout: ResMut<UiLayout>,
     mut state: ResMut<ShellState>,
@@ -182,6 +226,8 @@ fn setup(
     mut focus_visible: ResMut<InputFocusVisible>,
 ) {
     let look = &current.look;
+    let tokens = theme.tokens().clone();
+    let f = fonts.clone();
     let floats = surface_floats(&look.tokens);
     let side_w = layout.sidebar("main", 268.0_f32).width;
     let mut sidebar_entity = Entity::PLACEHOLDER;
@@ -189,10 +235,13 @@ fn setup(
     let mut top_spacer = Entity::PLACEHOLDER;
     let mut rows_host = Entity::PLACEHOLDER;
     let mut bottom_spacer = Entity::PLACEHOLDER;
+    let mut list_pane = Entity::PLACEHOLDER;
+    let mut canvas_pane = Entity::PLACEHOLDER;
+    let mut shelf_pane = Entity::PLACEHOLDER;
     let mut card_entities = Vec::new();
 
     commands.entity(shell.content).with_children(|root| {
-        // Top Unified Toolbar
+        // Top Unified Toolbar (leading Toggle sidebar stays at exact macOS smoke coordinate)
         let tb = chrome::spawn_toolbar(
             root,
             chrome_state.mode,
@@ -223,7 +272,7 @@ fn setup(
         })
         .with_children(|body| {
             let (sb, handle) = spawn_sidebar(body, side_w, floats, |side| {
-                UiSegmented::new(
+                let switcher = UiSegmented::new(
                     "View switcher",
                     vec![
                         Segment::icon(Icon::List, "List"),
@@ -234,6 +283,11 @@ fn setup(
                 )
                 .full_width()
                 .spawn_in(side);
+                side.commands().entity(switcher).observe(
+                    |ev: On<ValueChange<usize>>, mut st: ResMut<ShellState>| {
+                        st.active_view = ev.value;
+                    },
+                );
 
                 side.spawn((
                     Text::new("Repositories"),
@@ -315,7 +369,7 @@ fn setup(
                 },
             );
 
-            // Canvas column
+            // Canvas column (session tabs always stay pinned at top across List / Canvas / Shelf)
             body.spawn(Node {
                 flex_grow: 1.0_f32,
                 height: Val::Percent(100.0_f32),
@@ -346,7 +400,78 @@ fn setup(
                     .entity(strip)
                     .observe(|_ev: On<ValueChange<u64>>| {});
 
-                // 2x2 Card Grid
+                // View 0: List / Changes & Fleet Status View
+                list_pane = canvas
+                    .spawn(Node {
+                        width: Val::Percent(100.0_f32),
+                        flex_grow: 1.0_f32,
+                        min_height: Val::Px(0.0_f32),
+                        display: Display::None,
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(10.0_f32),
+                        ..default()
+                    })
+                    .with_children(|view| {
+                        let status = UiStatusStrip::new(StatusCounts {
+                            blocked: 1,
+                            working: 2,
+                            idle: 1,
+                            done: 4,
+                            exited: 0,
+                        })
+                        .spawn_in(view);
+                        view.commands().entity(status).observe(
+                            |ev: On<StatusFilterChanged>, mut q: ResMut<ToastQueue>| {
+                                q.push(
+                                    ToastTone::Info,
+                                    format!("Filtered fleet by {}", ev.toggled.label()),
+                                );
+                            },
+                        );
+
+                        view.spawn(Node {
+                            width: Val::Percent(100.0_f32),
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(10.0_f32),
+                            ..default()
+                        })
+                        .with_children(|bar| {
+                            bar.spawn(Node {
+                                flex_grow: 1.0_f32,
+                                ..default()
+                            })
+                            .with_children(|slot| {
+                                UiTextField::search("Filter diff")
+                                    .placeholder("Filter changed files or hunks...")
+                                    .spawn_in(slot);
+                            });
+                            let cluster = UiClusterBar::new(vec![
+                                ClusterItem::new(Icon::Branch, "Diff").active(true),
+                                ClusterItem::new(Icon::Terminal, "Logs"),
+                                ClusterItem::new(Icon::Search, "Shortcuts"),
+                            ])
+                            .spawn_in(bar);
+                            bar.commands().entity(cluster).observe(
+                                |ev: On<ClusterPressed>,
+                                 mut commands: Commands,
+                                 mut st: ResMut<ShellState>,
+                                 focus: Res<InputFocus>| {
+                                    if ev.name == "Shortcuts" {
+                                        toggle_keysheet(&mut commands, &mut st, focus.0);
+                                    }
+                                },
+                            );
+                        });
+
+                        UiScrollArea::vertical().spawn_in(view, |scroll| {
+                            let files = parse_unified(SHELL_DIFF);
+                            spawn_diff(scroll, &files, &tokens, &f, &DiffOptions::default());
+                        });
+                    })
+                    .id();
+
+                // View 1 (Default): 2x2 Card Grid
                 let cards = [
                     ("Prowl", "AgentIslandWindowController", BLUE, BLUE),
                     ("Prowl", "git log --oneline --graph", TEAL, TEAL),
@@ -363,12 +488,15 @@ fn setup(
                         look.tokens.done,
                     ),
                 ];
-                canvas
+                canvas_pane = canvas
                     .spawn(Node {
                         width: Val::Percent(100.0_f32),
                         flex_grow: 1.0_f32,
                         display: Display::Grid,
-                        grid_template_columns: vec![GridTrack::fr(1.0_f32), GridTrack::fr(1.0_f32)],
+                        grid_template_columns: vec![
+                            GridTrack::fr(1.0_f32),
+                            GridTrack::fr(1.0_f32),
+                        ],
                         grid_template_rows: vec![GridTrack::fr(1.0_f32), GridTrack::fr(1.0_f32)],
                         column_gap: Val::Px(10.0_f32),
                         row_gap: Val::Px(10.0_f32),
@@ -403,7 +531,103 @@ fn setup(
                                 },
                             );
                         }
-                    });
+                    })
+                    .id();
+
+                // View 2: Shelf / Inline Workspace Settings
+                shelf_pane = canvas
+                    .spawn(Node {
+                        width: Val::Percent(100.0_f32),
+                        flex_grow: 1.0_f32,
+                        min_height: Val::Px(0.0_f32),
+                        display: Display::None,
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(14.0_f32),
+                        ..default()
+                    })
+                    .with_children(|view| {
+                        UiScrollArea::vertical().spawn_in(view, |scroll| {
+                            scroll
+                                .spawn(Node {
+                                    width: Val::Percent(100.0_f32),
+                                    max_width: Val::Px(720.0_f32),
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: Val::Px(16.0_f32),
+                                    padding: UiRect::all(Val::Px(8.0_f32)),
+                                    ..default()
+                                })
+                                .with_children(|col| {
+                                    UiSettingsGroup::new("Workspace Look")
+                                        .subtitle("Switch OS chrome and colour scheme live.")
+                                        .spawn_in(col, |rows| {
+                                            UiSettingsRow::new(0, "OS Skin")
+                                                .description("Preview native platform styling.")
+                                                .spawn_in(rows, |c| {
+                                                    let seg = UiSegmented::text_options(
+                                                        "Skin",
+                                                        ["Auto", "macOS", "Windows", "GNOME", "KDE"],
+                                                        0,
+                                                    )
+                                                    .spawn_in(c);
+                                                    c.commands().entity(seg).observe(
+                                                        |ev: On<ValueChange<usize>>,
+                                                         mut settings: ResMut<UiSettings>| {
+                                                            let choices = [
+                                                                SkinChoice::Auto,
+                                                                SkinChoice::Fixed(Skin::MacOs),
+                                                                SkinChoice::Fixed(Skin::Windows),
+                                                                SkinChoice::Fixed(Skin::Gnome),
+                                                                SkinChoice::Fixed(Skin::Kde),
+                                                            ];
+                                                            if let Some(skin) =
+                                                                choices.get(ev.value)
+                                                            {
+                                                                settings.0.skin = *skin;
+                                                            }
+                                                        },
+                                                    );
+                                                });
+                                            UiSettingsRow::new(1, "Theme")
+                                                .description("Dark, Light, or Liquid Glass.")
+                                                .spawn_in(rows, |c| {
+                                                    let seg = UiSegmented::text_options(
+                                                        "Theme",
+                                                        ["Dark", "Light", "Glass Dark", "Glass Light"],
+                                                        0,
+                                                    )
+                                                    .spawn_in(c);
+                                                    c.commands().entity(seg).observe(
+                                                        |ev: On<ValueChange<usize>>,
+                                                         mut settings: ResMut<UiSettings>| {
+                                                            let choices = [
+                                                                ThemeChoice::Fixed(Theme::Dark),
+                                                                ThemeChoice::Fixed(Theme::Light),
+                                                                ThemeChoice::Fixed(
+                                                                    Theme::LiquidGlassDark,
+                                                                ),
+                                                                ThemeChoice::Fixed(
+                                                                    Theme::LiquidGlassLight,
+                                                                ),
+                                                            ];
+                                                            if let Some(th) = choices.get(ev.value)
+                                                            {
+                                                                settings.0.theme = th.clone();
+                                                            }
+                                                        },
+                                                    );
+                                                });
+                                            UiSettingsRow::new(2, "Notifications")
+                                                .description("Alert when an agent blocks or exits.")
+                                                .spawn_in(rows, |c| {
+                                                    UiToggle::switch("Agent alerts", true)
+                                                        .hide_label()
+                                                        .spawn_in(c);
+                                                });
+                                        });
+                                });
+                        });
+                    })
+                    .id();
             });
         });
     });
@@ -413,12 +637,42 @@ fn setup(
     state.top_spacer = top_spacer;
     state.rows_host = rows_host;
     state.bottom_spacer = bottom_spacer;
+    state.list_pane = list_pane;
+    state.canvas_pane = canvas_pane;
+    state.shelf_pane = shelf_pane;
     state.card_entities = card_entities;
 
     if let Ok(q) = std::env::var("SHELL_PALETTE")
         && !q.is_empty()
     {
         open_palette(&mut commands, &mut state, &mut focus, &mut focus_visible, q);
+    }
+}
+
+fn sync_active_view(state: Res<ShellState>, mut nodes: Query<&mut Node>) {
+    if !state.is_changed() {
+        return;
+    }
+    if let Ok(mut n) = nodes.get_mut(state.list_pane) {
+        n.display = if state.active_view == 0 {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    if let Ok(mut n) = nodes.get_mut(state.canvas_pane) {
+        n.display = if state.active_view == 1 {
+            Display::Grid
+        } else {
+            Display::None
+        };
+    }
+    if let Ok(mut n) = nodes.get_mut(state.shelf_pane) {
+        n.display = if state.active_view == 2 {
+            Display::Flex
+        } else {
+            Display::None
+        };
     }
 }
 
@@ -517,18 +771,43 @@ fn on_toolbar_pressed(
     }
 }
 
+fn toggle_keysheet(
+    commands: &mut Commands,
+    state: &mut ShellState,
+    previous_focus: Option<Entity>,
+) {
+    if let Some(ks) = state.keysheet_entity.take() {
+        commands.entity(ks).despawn();
+        return;
+    }
+    let ks = UiKeySheet::new(command_keys())
+        .title("Workspace Shortcuts")
+        .spawn_overlay(commands, previous_focus);
+    commands
+        .entity(ks)
+        .observe(|ev: On<KeySheetClosed>, mut st: ResMut<ShellState>| {
+            if st.keysheet_entity == Some(ev.entity) {
+                st.keysheet_entity = None;
+            }
+        });
+    state.keysheet_entity = Some(ks);
+}
+
 fn handle_shortcuts(
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
     mut state: ResMut<ShellState>,
     mut focus: ResMut<InputFocus>,
     mut focus_visible: ResMut<InputFocusVisible>,
+    text_fields: Query<(), With<bevy_ui_app::kit::field::UiTextFieldState>>,
 ) {
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let cmd = if cfg!(target_os = "macos") {
         keys.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight])
     } else {
         keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
     };
+    let in_text_field = focus.0.is_some_and(|e| text_fields.contains(e));
     if cmd && keys.just_pressed(KeyCode::KeyK) {
         if let Some(p) = state.palette_entity.take() {
             commands.entity(p).despawn();
@@ -541,6 +820,8 @@ fn handle_shortcuts(
                 String::new(),
             );
         }
+    } else if (cmd || (shift && !in_text_field)) && keys.just_pressed(KeyCode::Slash) {
+        toggle_keysheet(&mut commands, &mut state, focus.0);
     }
 }
 
@@ -551,37 +832,42 @@ fn open_palette(
     focus_visible: &mut InputFocusVisible,
     initial_query: String,
 ) {
+    let m = if cfg!(target_os = "macos") {
+        "\u{2318} "
+    } else {
+        "Ctrl+"
+    };
     let entries = vec![
         PaletteEntry::new(
             Icon::Terminal,
             "Launch Agent: Pi",
             "New Pi in feature/agent-island-roster",
-            "\u{2318} 1",
+            format!("{m}1"),
         ),
         PaletteEntry::new(
             Icon::Terminal,
             "Launch Agent: Amp",
             "New Amp in feature/agent-island-roster",
-            "\u{2318} 2",
+            format!("{m}2"),
         ),
         PaletteEntry::new(
             Icon::Terminal,
             "Launch Agent: Cline",
             "New Cline in feature/agent-island-roster",
-            "\u{2318} 3",
+            format!("{m}3"),
         ),
         PaletteEntry::new(
             Icon::Terminal,
             "Launch Agent: Codex",
             "New Codex in feature/agent-island-roster",
-            "\u{2318} 4",
+            format!("{m}4"),
         ),
-        PaletteEntry::new(Icon::Gear, "Open Settings", "Preferences", "\u{2318} ,"),
+        PaletteEntry::new(Icon::Gear, "Open Settings", "Preferences", format!("{m},")),
         PaletteEntry::new(
             Icon::Sidebar,
             "Toggle Sidebar",
             "Show or hide the repositories",
-            "\u{2318} B",
+            format!("{m}B"),
         ),
     ];
     let pal =
@@ -595,7 +881,9 @@ fn open_palette(
          mut layout: ResMut<UiLayout>| {
             cmds.entity(ev.entity).despawn();
             st.palette_entity = None;
-            if ev.index == 5 {
+            if ev.index == 4 {
+                st.active_view = 2;
+            } else if ev.index == 5 {
                 layout.sidebar("main", 268.0_f32).toggle();
             }
         },
@@ -612,10 +900,12 @@ fn open_palette(
 fn sync_sidebar_layout(
     mut layout: ResMut<UiLayout>,
     state: Res<ShellState>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut nodes: Query<&mut Node>,
 ) {
+    let win_w = windows.single().map_or(1200.0_f32, |w| w.width());
     let side = layout.sidebar("main", 268.0_f32);
-    let shown = side.shown_width(1200.0_f32);
+    let shown = side.shown_width(win_w);
     if let Ok(mut node) = nodes.get_mut(state.sidebar_entity) {
         if shown <= 0.0_f32 {
             if node.display != Display::None {
@@ -626,8 +916,12 @@ fn sync_sidebar_layout(
                 node.display = Display::Flex;
             }
             let total = shown + bevy_ui_app::kit::sidebar::SASH_WIDTH;
-            node.width = Val::Px(total);
-            node.min_width = Val::Px(total);
+            if node.width != Val::Px(total) {
+                node.width = Val::Px(total);
+            }
+            if node.min_width != Val::Px(total) {
+                node.min_width = Val::Px(total);
+            }
         }
     }
 }

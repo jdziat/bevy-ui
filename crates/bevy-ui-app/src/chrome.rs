@@ -1,11 +1,11 @@
-//! Native Bevy 0.18 window chrome per OS (`ChromeMode`: `Auto`, `Native`, `Custom`, `Unified`, `None`).
+//! Portable native Bevy 0.18 window chrome per OS skin (`ChromeMode`: `Auto`, `Native`, `Custom`, `Unified`, `None`).
 //!
-//! - `Native`: OS draws the frame (on macOS, full-size content under a transparent title bar).
-//! - `Custom`: frameless window with an ECS title bar drawn in the active skin's style (macOS traffic lights,
-//!   Windows 11 caption buttons, GNOME round discs, KDE Breeze slots), drag move, double-click maximise, and named
-//!   AccessKit window controls.
-//! - `Unified`: on macOS keeps the native transparent full-size titlebar with real system traffic lights; elsewhere
-//!   runs frameless with the skin's controls embedded in the toolbar.
+//! - `Auto` / `Custom`: frameless window with a portable ECS title bar drawn in the active skin's style
+//!   (macOS traffic lights with simultaneous hover glyphs, Windows 11 caption buttons, GNOME round discs,
+//!   KDE Breeze slots), drag move, double-click maximise, and named AccessKit window controls — identical on every OS.
+//! - `Unified`: frameless window with the active skin's ECS window controls embedded directly inside the toolbar
+//!   and live-swapping when the user switches skins at runtime.
+//! - `Native`: opt-in OS-drawn window decorations.
 
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::math::CompassOctant;
@@ -18,19 +18,21 @@ use bevy_ui_core::skin::{SkinMetrics, TitlebarButtons};
 use bevy_ui_kit::a11y::ax_button;
 use bevy_ui_kit::focus::FocusRing;
 use bevy_ui_kit::icons::{Icon, icon_node};
-use bevy_ui_kit::theme::{BgRole, BorderRole, TextRole, TokenColor, UiTheme, rgb};
+use bevy_ui_kit::theme::{BgRole, BorderRole, TextRole, TokenColor, UiTheme, UiWindowActive, rgb};
 use bevy_ui_kit::toolbar::{self, ToolbarDoubleClick, ToolbarDragStart, UiToolbar};
 
 /// Who draws the window frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ChromeMode {
-    /// `Native` on macOS and Windows, `Custom` on Linux and the BSDs.
+    /// Portable ECS chrome matching the active skin on every OS (`Custom`).
     #[default]
     Auto,
+    /// OS-drawn window decorations (opt-in).
     Native,
+    /// Frameless window with an ECS title bar drawn in the active skin's style.
     Custom,
-    /// The app's own toolbar is the title bar (`chrome::spawn_toolbar`): on macOS keeps the native
-    /// transparent full-size title bar; elsewhere draws frameless with the skin's window controls.
+    /// Frameless window where the app's own toolbar is the title bar (`chrome::spawn_toolbar`)
+    /// with the active skin's ECS window controls embedded directly inside it.
     Unified,
     /// No title bar from this crate.
     None,
@@ -39,9 +41,6 @@ pub enum ChromeMode {
 impl ChromeMode {
     pub fn resolve(self) -> ChromeMode {
         match self {
-            ChromeMode::Auto if cfg!(any(target_os = "macos", target_os = "windows")) => {
-                ChromeMode::Native
-            }
             ChromeMode::Auto => ChromeMode::Custom,
             other => other,
         }
@@ -141,10 +140,35 @@ pub fn hit(pos: Vec2, size: Vec2) -> Option<CompassOctant> {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct ChromeControlButton(pub Control);
 
-/// Marker on the draggable empty region of a custom title bar.
 #[derive(Component, Clone, Copy, Debug)]
+struct CaptionMaxSquare;
+
+/// Container around macOS traffic light dots so hovering any light reveals all three glyphs.
+#[derive(Component, Clone, Copy, Debug)]
+struct TrafficLightCluster;
+
+/// Individual macOS traffic light colored circle.
+#[derive(Component, Clone, Copy, Debug)]
+struct TrafficLightDisc(Control);
+
+/// Hover symbol (`×`, `−`, `+`) inside a macOS traffic light disc.
+#[derive(Component, Clone, Copy, Debug)]
+struct TrafficLightGlyph;
+
+/// Marker on the draggable empty region of a custom title bar.
+#[derive(Component, Clone, Debug)]
 pub struct ChromeDragBar {
     pub last_click_secs: f64,
+    title: String,
+    built_style: TitlebarButtons,
+}
+
+/// Marker on the embedded window-controls overlay inside a [`ChromeMode::Unified`] toolbar so
+/// switching skins at runtime swaps traffic lights / caption buttons / GNOME discs / KDE Breeze live.
+#[derive(Component, Clone, Copy, Debug)]
+struct UnifiedControlsSlot {
+    toolbar: Entity,
+    built_style: TitlebarButtons,
 }
 
 /// Spawn the skin's three window controls (`Close`, `Minimise`, `Maximise`) into `parent`.
@@ -153,109 +177,150 @@ pub fn spawn_controls(parent: &mut ChildSpawnerCommands, style: TitlebarButtons,
         TitlebarButtons::TrafficLights => [Control::Close, Control::Minimise, Control::Maximise],
         _ => [Control::Minimise, Control::Maximise, Control::Close],
     };
-    parent
-        .spawn(Node {
+    let mut container = parent.spawn((
+        Node {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             column_gap: Val::Px(match style {
-                TitlebarButtons::Caption => 0.0_f32,
+                TitlebarButtons::Caption | TitlebarButtons::TrafficLights => 0.0_f32,
                 _ => 6.0_f32,
             }),
             ..default()
-        })
-        .with_children(|row| {
-            for control in order {
-                let label = control.label(style, maximised);
-                match style {
-                    TitlebarButtons::TrafficLights => {
-                        let color = match control {
-                            Control::Close => Color::srgb_u8(0xff, 0x5f, 0x57),
-                            Control::Minimise => Color::srgb_u8(0xfe, 0xbc, 0x2e),
-                            Control::Maximise => Color::srgb_u8(0x28, 0xc8, 0x40),
-                        };
-                        row.spawn((
-                            ChromeControlButton(control),
+        },
+        Hovered::default(),
+    ));
+    if style == TitlebarButtons::TrafficLights {
+        container.insert(TrafficLightCluster);
+    }
+    container.with_children(|row| {
+        for control in order {
+            let label = control.label(style, maximised);
+            match style {
+                TitlebarButtons::TrafficLights => {
+                    let (color, glyph) = match control {
+                        Control::Close => (Color::srgb_u8(0xff, 0x5f, 0x57), "\u{00d7}"),
+                        Control::Minimise => (Color::srgb_u8(0xfe, 0xbc, 0x2e), "\u{2212}"),
+                        Control::Maximise => (Color::srgb_u8(0x28, 0xc8, 0x40), "+"),
+                    };
+                    row.spawn((
+                        ChromeControlButton(control),
+                        Node {
+                            width: Val::Px(20.0_f32),
+                            height: Val::Px(24.0_f32),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        CoreButton,
+                        Hovered::default(),
+                        TabIndex(0),
+                        FocusRing::inset(),
+                        ax_button(label),
+                        children![(
+                            TrafficLightDisc(control),
                             Node {
-                                width: Val::Px(24.0_f32),
-                                height: Val::Px(24.0_f32),
+                                width: Val::Px(12.0_f32),
+                                height: Val::Px(12.0_f32),
                                 justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
+                                border: UiRect::all(Val::Px(0.5_f32)),
+                                border_radius: BorderRadius::all(Val::Px(999.0_f32)),
                                 ..default()
                             },
-                            CoreButton,
-                            Hovered::default(),
-                            TabIndex(0),
-                            FocusRing::inset(),
-                            ax_button(label),
+                            BackgroundColor(color),
+                            BorderColor::all(Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.16_f32)),
                             children![(
-                                Node {
-                                    width: Val::Px(12.0_f32),
-                                    height: Val::Px(12.0_f32),
-                                    border_radius: BorderRadius::all(Val::Px(999.0_f32)),
+                                TrafficLightGlyph,
+                                Text::new(glyph),
+                                TextFont {
+                                    font_size: 9.0_f32,
                                     ..default()
                                 },
-                                BackgroundColor(color),
+                                TextColor(Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.65_f32)),
+                                Visibility::Hidden,
                             )],
-                        ));
-                    }
-                    TitlebarButtons::Caption => {
-                        let ic = match control {
-                            Control::Minimise => Icon::Minus,
-                            Control::Maximise => Icon::Columns,
-                            Control::Close => Icon::Close,
-                        };
-                        row.spawn((
-                            ChromeControlButton(control),
-                            Node {
-                                width: Val::Px(46.0_f32),
-                                height: Val::Px(32.0_f32),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                ..default()
-                            },
-                            CoreButton,
-                            Hovered::default(),
-                            TabIndex(0),
-                            FocusRing::inset(),
-                            ax_button(label),
-                            BackgroundColor(Color::NONE),
-                            children![icon_node(ic, 13.0_f32, TokenColor::Text)],
-                        ));
-                    }
-                    TitlebarButtons::Round | TitlebarButtons::Breeze => {
-                        let ic = match control {
-                            Control::Minimise => Icon::Minus,
-                            Control::Maximise => Icon::CaretUp,
-                            Control::Close => Icon::Close,
-                        };
-                        let radius = if style == TitlebarButtons::Round {
-                            999.0_f32
-                        } else {
-                            4.0_f32
-                        };
-                        row.spawn((
-                            ChromeControlButton(control),
-                            Node {
-                                width: Val::Px(26.0_f32),
-                                height: Val::Px(26.0_f32),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                border_radius: BorderRadius::all(Val::Px(radius)),
-                                ..default()
-                            },
-                            CoreButton,
-                            Hovered::default(),
-                            TabIndex(0),
-                            FocusRing::inset(),
-                            ax_button(label),
-                            BackgroundColor::default(),
-                            BgRole(TokenColor::Segment),
-                            children![icon_node(ic, 13.0_f32, TokenColor::Text)],
-                        ));
+                        )],
+                    ));
+                }
+                TitlebarButtons::Caption => {
+                    let mut btn = row.spawn((
+                        ChromeControlButton(control),
+                        Node {
+                            width: Val::Px(46.0_f32),
+                            height: Val::Px(32.0_f32),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        CoreButton,
+                        Hovered::default(),
+                        TabIndex(0),
+                        FocusRing::inset(),
+                        ax_button(label),
+                        BackgroundColor(Color::NONE),
+                    ));
+                    match control {
+                        Control::Minimise => {
+                            btn.with_children(|b| {
+                                b.spawn(icon_node(Icon::Minus, 13.0_f32, TokenColor::Text));
+                            });
+                        }
+                        Control::Maximise => {
+                            // Windows 11 Segoe Fluent Maximize glyph: crisp 10x10 1px square.
+                            btn.with_children(|b| {
+                                b.spawn((
+                                    Node {
+                                        width: Val::Px(10.0_f32),
+                                        height: Val::Px(10.0_f32),
+                                        border: UiRect::all(Val::Px(1.0_f32)),
+                                        border_radius: BorderRadius::all(Val::Px(1.5_f32)),
+                                        ..default()
+                                    },
+                                    BorderColor::all(Color::WHITE),
+                                    CaptionMaxSquare,
+                                ));
+                            });
+                        }
+                        Control::Close => {
+                            btn.with_children(|b| {
+                                b.spawn(icon_node(Icon::Close, 13.0_f32, TokenColor::Text));
+                            });
+                        }
                     }
                 }
+                TitlebarButtons::Round | TitlebarButtons::Breeze => {
+                    let ic = match control {
+                        Control::Minimise => Icon::Minus,
+                        Control::Maximise => Icon::CaretUp,
+                        Control::Close => Icon::Close,
+                    };
+                    let (size, radius) = if style == TitlebarButtons::Round {
+                        (24.0_f32, 999.0_f32)
+                    } else {
+                        (26.0_f32, 4.0_f32)
+                    };
+                    row.spawn((
+                        ChromeControlButton(control),
+                        Node {
+                            width: Val::Px(size),
+                            height: Val::Px(size),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border_radius: BorderRadius::all(Val::Px(radius)),
+                            ..default()
+                        },
+                        CoreButton,
+                        Hovered::default(),
+                        TabIndex(0),
+                        FocusRing::inset(),
+                        ax_button(label),
+                        BackgroundColor::default(),
+                        children![icon_node(ic, 12.0_f32, TokenColor::Text)],
+                    ));
+                }
             }
-        });
+        }
+    });
 }
 
 /// Spawn a custom skin-styled title bar (`ChromeMode::Custom`).
@@ -268,12 +333,13 @@ pub fn spawn_custom_titlebar(
 ) -> Entity {
     let h = bar_height(metrics, text_scale);
     let style = metrics.titlebar_button_style;
-    let lights_left = style == TitlebarButtons::TrafficLights;
 
     parent
         .spawn((
             ChromeDragBar {
                 last_click_secs: -10.0_f64,
+                title: title.to_string(),
+                built_style: style,
             },
             Node {
                 width: Val::Percent(100.0_f32),
@@ -292,36 +358,45 @@ pub fn spawn_custom_titlebar(
             BorderRole(TokenColor::Line),
         ))
         .with_children(|bar| {
-            if lights_left {
-                spawn_controls(bar, style, maximised);
-                bar.spawn((
-                    Text::new(title.to_string()),
-                    TextFont::default(),
-                    TextColor::WHITE,
-                    TextRole::semibold(),
-                ));
-                bar.spawn(Node {
-                    width: Val::Px(72.0_f32),
-                    ..default()
-                });
-            } else {
-                bar.spawn((
-                    Text::new(title.to_string()),
-                    TextFont::default(),
-                    TextColor::WHITE,
-                    TextRole::semibold(),
-                ));
-                spawn_controls(bar, style, maximised);
-            }
+            populate_custom_titlebar(bar, title, style, maximised);
         })
         .id()
 }
 
+fn populate_custom_titlebar(
+    bar: &mut ChildSpawnerCommands,
+    title: &str,
+    style: TitlebarButtons,
+    maximised: bool,
+) {
+    let lights_left = style == TitlebarButtons::TrafficLights;
+    if lights_left {
+        spawn_controls(bar, style, maximised);
+        bar.spawn((
+            Text::new(title.to_string()),
+            TextFont::default(),
+            TextColor::WHITE,
+            TextRole::semibold(),
+        ));
+        bar.spawn(Node {
+            width: Val::Px(72.0_f32),
+            ..default()
+        });
+    } else {
+        bar.spawn((
+            Text::new(title.to_string()),
+            TextFont::default(),
+            TextColor::WHITE,
+            TextRole::semibold(),
+        ));
+        spawn_controls(bar, style, maximised);
+    }
+}
+
 /// Spawn a [`UiToolbar`] configured as the window's unified title bar.
 ///
-/// - On macOS (`Unified` or `Native`): reserves [`toolbar::LIGHTS_W`] for the system traffic lights and
-///   wires bare-bar drag & double-click maximise to [`crate::WindowChrome`].
-/// - Elsewhere (`Unified`): embeds the active skin's window controls inside the toolbar and wires drag/maximise.
+/// Always draws the active skin's portable ECS window controls inside the toolbar in `Unified`
+/// mode and wires bare-bar drag & double-click maximise to [`crate::WindowChrome`] on every OS.
 pub fn spawn_toolbar(
     parent: &mut ChildSpawnerCommands,
     mode: ChromeMode,
@@ -331,34 +406,36 @@ pub fn spawn_toolbar(
     tb: UiToolbar,
 ) -> Entity {
     let mode = mode.resolve();
-    let macos_native_bar =
-        cfg!(target_os = "macos") && matches!(mode, ChromeMode::Native | ChromeMode::Unified);
-    let (left, right) = if macos_native_bar {
-        (toolbar::LIGHTS_W, 0.0_f32)
-    } else if mode == ChromeMode::Unified {
+    let (left, right) = if mode == ChromeMode::Unified {
         controls_room(metrics, text_scale)
     } else {
         (0.0_f32, 0.0_f32)
     };
 
     let tb_entity = tb.reserve(left, right).spawn_in(parent);
-    if mode == ChromeMode::Unified && !macos_native_bar {
+    if mode == ChromeMode::Unified {
         let style = metrics.titlebar_button_style;
         let on_left = style == TitlebarButtons::TrafficLights;
         parent.commands().entity(tb_entity).with_children(|bar| {
-            bar.spawn(Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(0.0_f32),
-                bottom: Val::Px(0.0_f32),
-                left: if on_left {
-                    Val::Px(10.0_f32)
-                } else {
-                    Val::Auto
+            bar.spawn((
+                UnifiedControlsSlot {
+                    toolbar: tb_entity,
+                    built_style: style,
                 },
-                right: if on_left { Val::Auto } else { Val::Px(8.0_f32) },
-                align_items: AlignItems::Center,
-                ..default()
-            })
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: Val::Px(0.0_f32),
+                    bottom: Val::Px(0.0_f32),
+                    left: if on_left {
+                        Val::Px(12.0_f32)
+                    } else {
+                        Val::Auto
+                    },
+                    right: if on_left { Val::Auto } else { Val::Px(8.0_f32) },
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+            ))
             .with_children(|slot| {
                 spawn_controls(slot, style, maximised);
             });
@@ -378,7 +455,11 @@ impl Plugin for ChromePlugin {
             .add_observer(on_chrome_bar_click)
             .add_observer(on_toolbar_drag)
             .add_observer(on_toolbar_double_click)
-            .add_systems(PostUpdate, sync_chrome_control_hover);
+            .add_systems(Update, sync_chrome_skin_switch)
+            .add_systems(
+                PostUpdate,
+                sync_chrome_control_hover.after(bevy_ui_kit::UiStyleSet),
+            );
     }
 }
 
@@ -436,28 +517,186 @@ fn on_toolbar_double_click(_dc: On<ToolbarDoubleClick>, mut chrome: ResMut<crate
     chrome.request(ChromeAction::ToggleMaximise);
 }
 
-fn sync_chrome_control_hover(
+#[allow(clippy::type_complexity)]
+fn sync_chrome_skin_switch(
     theme: Res<UiTheme>,
-    mut q: Query<(&ChromeControlButton, &Hovered, &mut BackgroundColor)>,
+    chrome: Option<Res<crate::WindowChrome>>,
+    mut commands: Commands,
+    mut bars: Query<(Entity, &mut ChromeDragBar, &mut Node, Option<&Children>)>,
+    mut slots: Query<
+        (
+            Entity,
+            &mut UnifiedControlsSlot,
+            &mut Node,
+            Option<&Children>,
+        ),
+        Without<ChromeDragBar>,
+    >,
+    mut toolbars: Query<&mut Node, (Without<ChromeDragBar>, Without<UnifiedControlsSlot>)>,
 ) {
-    let t = theme.tokens();
-    let style = theme.look.metrics.titlebar_button_style;
-    if style == TitlebarButtons::TrafficLights {
+    if !theme.is_changed() {
         return;
     }
-    for (ctrl, hovered, mut bg) in &mut q {
+    let style = theme.look.metrics.titlebar_button_style;
+    let maximised = chrome.as_ref().is_some_and(|c| c.maximised);
+    let bar_h = bar_height(&theme.look.metrics, theme.look.text_scale);
+    for (bar_e, mut bar, mut node, children) in &mut bars {
+        node.height = Val::Px(bar_h);
+        node.min_height = Val::Px(bar_h);
+        if bar.built_style == style {
+            continue;
+        }
+        bar.built_style = style;
+        if let Some(ch) = children {
+            for c in ch.iter() {
+                commands.entity(c).despawn();
+            }
+        }
+        let title = bar.title.clone();
+        commands.entity(bar_e).with_children(|p| {
+            populate_custom_titlebar(p, &title, style, maximised);
+        });
+    }
+
+    let on_left = style == TitlebarButtons::TrafficLights;
+    let (left_room, right_room) = controls_room(&theme.look.metrics, theme.look.text_scale);
+    for (slot_e, mut slot, mut slot_node, children) in &mut slots {
+        if let Ok(mut tb_node) = toolbars.get_mut(slot.toolbar) {
+            tb_node.padding.left = Val::Px(toolbar::EDGE_PAD + left_room);
+            tb_node.padding.right = Val::Px(toolbar::EDGE_PAD + right_room);
+        }
+        if slot.built_style == style {
+            continue;
+        }
+        slot.built_style = style;
+        slot_node.left = if on_left {
+            Val::Px(12.0_f32)
+        } else {
+            Val::Auto
+        };
+        slot_node.right = if on_left { Val::Auto } else { Val::Px(8.0_f32) };
+        if let Some(ch) = children {
+            for c in ch.iter() {
+                commands.entity(c).despawn();
+            }
+        }
+        commands.entity(slot_e).with_children(|p| {
+            spawn_controls(p, style, maximised);
+        });
+    }
+}
+
+type ChromeControlHoverQuery<'a> = (
+    Ref<'a, ChromeControlButton>,
+    Ref<'a, Hovered>,
+    &'a mut BackgroundColor,
+    Option<&'a Children>,
+);
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn sync_chrome_control_hover(
+    theme: Res<UiTheme>,
+    window_active: Option<Res<UiWindowActive>>,
+    clusters: Query<Ref<Hovered>, With<TrafficLightCluster>>,
+    mut q: Query<ChromeControlHoverQuery<'_>, Without<TrafficLightDisc>>,
+    mut discs: Query<(&TrafficLightDisc, &mut BackgroundColor, &mut BorderColor)>,
+    mut glyphs: Query<&mut Visibility, With<TrafficLightGlyph>>,
+    mut max_squares: Query<(Ref<CaptionMaxSquare>, &mut BorderColor), Without<TrafficLightDisc>>,
+    mut icon_colors: Query<&mut TextColor>,
+) {
+    let theme_changed = theme.is_changed();
+    let active_changed = window_active.as_ref().is_some_and(|w| w.is_changed());
+    let is_active = window_active.as_ref().is_none_or(|w| w.0);
+    let t = theme.tokens();
+    for (sq, mut bc) in &mut max_squares {
+        if theme_changed || sq.is_added() {
+            *bc = BorderColor::all(rgb(t.text));
+        }
+    }
+    let style = theme.look.metrics.titlebar_button_style;
+    if style == TitlebarButtons::TrafficLights {
+        let cluster_hovered =
+            clusters.iter().any(|h| h.get()) || q.iter().any(|(_, h, _, _)| h.get());
+        let any_hover_changed =
+            clusters.iter().any(|h| h.is_changed()) || q.iter().any(|(_, h, _, _)| h.is_changed());
+        if !theme_changed && !active_changed && !any_hover_changed {
+            return;
+        }
+        let dark = t.scheme != bevy_ui_core::tokens::Scheme::Light;
+        let inactive_fill = if dark {
+            Color::srgb_u8(0x4d, 0x4d, 0x50)
+        } else {
+            Color::srgb_u8(0xd1, 0xd1, 0xd6)
+        };
+        let disc_border = if dark {
+            Color::srgba(1.0_f32, 1.0_f32, 1.0_f32, 0.08_f32)
+        } else {
+            Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.16_f32)
+        };
+        for (disc, mut bg, mut border) in &mut discs {
+            bg.0 = if is_active || cluster_hovered {
+                match disc.0 {
+                    Control::Close => Color::srgb_u8(0xff, 0x5f, 0x57),
+                    Control::Minimise => Color::srgb_u8(0xfe, 0xbc, 0x2e),
+                    Control::Maximise => Color::srgb_u8(0x28, 0xc8, 0x40),
+                }
+            } else {
+                inactive_fill
+            };
+            *border = BorderColor::all(disc_border);
+        }
+        let glyph_vis = if cluster_hovered {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        for mut vis in &mut glyphs {
+            if *vis != glyph_vis {
+                *vis = glyph_vis;
+            }
+        }
+        return;
+    }
+    for (ctrl, hovered, mut bg, children) in &mut q {
+        if !theme_changed && !hovered.is_changed() && !ctrl.is_changed() {
+            continue;
+        }
         if hovered.get() {
             bg.0 = if ctrl.0 == Control::Close {
-                Color::srgb_u8(0xc4, 0x2b, 0x1c)
+                if style == TitlebarButtons::Round {
+                    Color::srgb_u8(0xc0, 0x1c, 0x28)
+                } else if style == TitlebarButtons::Breeze {
+                    Color::srgb_u8(0xda, 0x44, 0x53)
+                } else {
+                    Color::srgb_u8(0xc4, 0x2b, 0x1c)
+                }
+            } else if style == TitlebarButtons::Round {
+                rgb(bevy_ui_kit::controls::fg_wash(t, t.panel_top, 0.16_f32))
             } else {
                 rgb(t.hover)
             };
         } else {
-            bg.0 = if style == TitlebarButtons::Caption {
-                Color::NONE
-            } else {
-                rgb(t.segment)
+            bg.0 = match style {
+                TitlebarButtons::Caption | TitlebarButtons::Breeze => Color::NONE,
+                TitlebarButtons::Round => {
+                    rgb(bevy_ui_kit::controls::fg_wash(t, t.panel_top, 0.10_f32))
+                }
+                TitlebarButtons::TrafficLights => Color::NONE,
             };
+        }
+        if ctrl.0 == Control::Close
+            && let Some(ch) = children
+        {
+            let fg = if hovered.get() {
+                Color::WHITE
+            } else {
+                rgb(t.text)
+            };
+            for c in ch.iter() {
+                if let Ok(mut tc) = icon_colors.get_mut(c) {
+                    tc.0 = fg;
+                }
+            }
         }
     }
 }
@@ -491,13 +730,10 @@ mod tests {
     }
 
     #[test]
-    fn auto_is_native_on_mac_and_windows_and_custom_elsewhere() {
-        let want = if cfg!(any(target_os = "macos", target_os = "windows")) {
-            ChromeMode::Native
-        } else {
-            ChromeMode::Custom
-        };
-        assert_eq!(ChromeMode::Auto.resolve(), want);
+    fn auto_resolves_to_portable_custom_chrome_across_all_os() {
+        assert_eq!(ChromeMode::Auto.resolve(), ChromeMode::Custom);
+        assert_eq!(ChromeMode::Native.resolve(), ChromeMode::Native);
+        assert_eq!(ChromeMode::Unified.resolve(), ChromeMode::Unified);
         assert_eq!(ChromeMode::None.resolve(), ChromeMode::None);
     }
 
