@@ -173,10 +173,10 @@ seg_before=$(region_rgb "$OUT/shell-2.png" 6x6+57+68)
 python3 -I "$ROOT/scripts/e2e/click.py" 59,68 >/dev/null; sleep 1; shot "$OUT/shell-3.png"
 seg_after=$(region_rgb "$OUT/shell-3.png" 6x6+57+68)
 [ "$seg_before" != "$seg_after" ]; check "macOS shell: clicking a switcher segment selects it" $?
-# Session tabs: clicking the second tab selects it (its title goes to the selected ink and an underline appears).
-tab_before=$(region_rgb "$OUT/shell-3.png" 150x3+500+82)
-python3 -I "$ROOT/scripts/e2e/click.py" 560,68 >/dev/null; sleep 1; shot "$OUT/shell-4.png"
-tab_after=$(region_rgb "$OUT/shell-4.png" 150x3+500+82)
+# Session tabs: clicking the second tab selects it (its raised macOS tab pill and selected title ink appear).
+tab_before=$(region_rgb "$OUT/shell-3.png" 120x20+620+60)
+python3 -I "$ROOT/scripts/e2e/click.py" 675,70 >/dev/null; sleep 1; shot "$OUT/shell-4.png"
+tab_after=$(region_rgb "$OUT/shell-4.png" 120x20+620+60)
 [ "$tab_before" != "$tab_after" ]; check "macOS shell: clicking a session tab selects it" $?
 stop
 check "macOS shell ran without a panic" "$panics"
