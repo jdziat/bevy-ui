@@ -1,34 +1,33 @@
-//! The control design system: ONE table of metrics and ONE set of primitives that every control goes through.
+//! Unified OS-native control metrics table and grouped [`UiClusterBar`] primitive,
+//! ported from manta-ray's `controls.rs` (`docs/design/bevy/controls.md`).
 //!
-//! The owner's rule: a search field, a status pill, a "New agent" button and a data view's sort and refresh glyphs were drawn five different
-//! ways, with their own heights, paddings, icon sizes, label weights and radii. They are now all read from here. The reference is the
-//! Liquid Glass capsule cluster of the title bar (search, more, share, new: thin outline icons evenly spaced in one translucent capsule).
-//!
-//! The table (`metrics`), per look family and `Size`:
-//!
-//! * **Capsule family** (the macOS skin, glass and plain): Compact 22, Regular 28, Large 32 high; every control is a capsule (radius is half
-//!   the height); the icon's INK is 12, 15 and 15 px (one size per `Size`); icon-to-label ink gap 7; padding to the ink 10, 16 and 16; labels
-//!   are the body size in the regular weight (nothing in a control is bold); the gap between controls is 8.
-//! * **Native family** (Windows, GNOME, KDE): the skin's own control height and radius, the same ink sizes and the same ink ramp.
-//!
-//! The primitives: `icon_button` (round in the capsule family), `text_button` and `prominent_button` (kit `Button`s at the table's size),
-//! `cluster_bar` (a capsule holding N icon buttons, equally spaced, no dividers), `status_pill` metrics (`pill`), `chip_metrics`, the
-//! search and text fields (`field.rs` reads `field_radius`, `field_h`) and the three-step ink ramp (`ink`). `button.rs`, `field.rs`, `chip.rs`
-//! and the data view take their numbers from `metrics`; a test (`tests/controls_enforced.rs`) keeps new code from painting its own.
+//! One single source of truth per OS family:
+//! - **macOS (Liquid Glass & Solid)**: capsule geometry (Compact 22, Regular 28, Large 32, radius = h/2),
+//!   thin single-weight icons, grouped capsule cluster bars without dividers.
+//! - **GNOME 48 (Adwaita)**: 34 Regular / 42 Large, radius 9 (flat) / 6 (glass), borderless fg washes.
+//! - **Windows 11 (Fluent 2)**: 32 Regular / 40 Large, radius 4, crisp bevel hairline.
+//! - **KDE Plasma 6 (Breeze)**: 30 Regular / 38 Large, radius 5, 1 px frame + Breeze accent hover frame.
 
-use crate::button::{self, Badge, ControlSize};
-use crate::egui::{self, Color32, CornerRadius, Pos2, Rect, Response, Sense, Ui, Vec2};
-use crate::icons::{self, Icon};
-use bevy_ui_core::tokens::{Rgb, Tokens};
+use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::picking::hover::Hovered;
+use bevy::prelude::*;
+use bevy::ui::BorderRadius;
+use bevy::ui_widgets::{Activate, Button as CoreButton};
+use bevy_ui_core::tokens::{Rgb, Scheme, Tokens};
 
-/// The three sizes of a control.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+use crate::a11y::ax_button;
+use crate::focus::FocusRing;
+use crate::icons::{Icon, icon_node};
+use crate::theme::{
+    TokenColor, UiTheme, capsule_fill_rgb, contrast_ratio, lerp_rgb, rgb, rim_color,
+};
+
+/// The three control size tiers shared across buttons, fields, selects, pills, and cluster bars.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Size {
-    /// Inside rows and dense toolbars.
     Compact,
-    /// The standard control: footers, panels, data view toolbars.
+    #[default]
     Regular,
-    /// The title bar's capsules and the status pill.
     Large,
 }
 
@@ -42,530 +41,453 @@ impl Size {
             Size::Large => "Large",
         }
     }
-
-    /// The `Button` size that draws this one (`Button` has two: Compact is its Regular, Regular is its Large; its heights are the
-    /// table's). `Size::Large` (32) is drawn by `cluster_bar` and `pill`, not by `Button`.
-    pub const fn button_size(self) -> ControlSize {
-        match self {
-            Size::Compact => ControlSize::Regular,
-            Size::Regular | Size::Large => ControlSize::Large,
-        }
-    }
 }
 
-/// The heights of the capsule family at text scale 1.
-pub const COMPACT_H: f32 = 22.0;
-pub const REGULAR_H: f32 = 28.0;
-pub const LARGE_H: f32 = 32.0;
-/// The width of one cell of a cluster at each size (the title bar's cells are 36 wide at 32 high).
-pub const COMPACT_CELL_W: f32 = 24.0;
-pub const REGULAR_CELL_W: f32 = 28.0;
-pub const LARGE_CELL_W: f32 = 36.0;
-/// The ink of an icon in a control, in px at scale 1: one per size.
-pub const COMPACT_INK: f32 = 12.0;
-pub const REGULAR_INK: f32 = 15.0;
-pub const LARGE_INK: f32 = 15.0;
-/// The padding of a Large (and Regular) capsule control to its first ink.
-pub const LARGE_PAD_X: f32 = 16.0;
-/// The gap between the inks of an icon (or a status dot) and the label beside it.
-pub const ICON_GAP: f32 = 7.0;
-/// The gap between two controls in a row.
-pub const CONTROL_GAP: f32 = 8.0;
-
-/// How a control's corners are cut.
+/// How corners are rounded on controls in the active skin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RadiusRule {
-    /// Half the height.
     Capsule,
-    /// A fixed radius in px (the skin's `control_radius`).
     Fixed(f32),
 }
 
 impl RadiusRule {
     pub fn of(self, height: f32) -> f32 {
         match self {
-            RadiusRule::Capsule => (height / 2.0).round(),
-            RadiusRule::Fixed(r) => r.min(height / 2.0),
+            RadiusRule::Capsule => (height / 2.0_f32).round(),
+            RadiusRule::Fixed(r) => r.min(height / 2.0_f32),
         }
     }
 }
 
-/// One row of the table, at the text scale of the context.
+/// Complete geometry for one control size in the active OS skin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ControlMetrics {
     pub size: Size,
+    /// Visual height (always >= 24.0 hit target for WCAG 2.5.8).
     pub height: f32,
-    /// Padding from the edge to the first or last ink.
     pub pad_x: f32,
-    /// The ink of an icon (its longer side).
-    pub ink: f32,
-    /// The ink gap between an icon (or dot) and the label.
+    pub icon_px: f32,
     pub icon_gap: f32,
-    /// The label's font size in px.
-    pub label_px: f32,
-    /// Every label is the regular weight: no control is bold.
-    pub label_semibold: bool,
     pub radius: RadiusRule,
-    /// The width of one cell in a cluster.
     pub cell_w: f32,
-    /// The gap between two controls in a row.
     pub gap: f32,
 }
 
 impl ControlMetrics {
-    /// The corner radius at this control's height.
     pub fn corner(&self) -> f32 {
         self.radius.of(self.height)
     }
+}
 
-    pub fn corner_radius(&self) -> CornerRadius {
-        CornerRadius::same(self.corner().round().clamp(0.0, 255.0) as u8)
+pub const CONTROL_GAP: f32 = 8.0_f32;
+pub const ICON_GAP: f32 = 7.0_f32;
+
+/// Compute the unified control metrics for `t` at `text_scale` and `size`.
+pub fn control_metrics(t: &Tokens, text_scale: f32, size: Size) -> ControlMetrics {
+    let k = if text_scale.is_finite() {
+        text_scale.clamp(0.8_f32, 2.0_f32)
+    } else {
+        1.0_f32
+    };
+    let (icon_px, cell_w) = match size {
+        Size::Compact => (13.0_f32, 30.0_f32),
+        Size::Regular => (15.0_f32, 34.0_f32),
+        Size::Large => (16.0_f32, 36.0_f32),
+    };
+
+    if t.is_macos_family() {
+        if t.glass_material {
+            let (h, pad_x) = match size {
+                Size::Compact => (24.0_f32, 10.0_f32),
+                Size::Regular => (28.0_f32, 14.0_f32),
+                Size::Large => (32.0_f32, 16.0_f32),
+            };
+            return ControlMetrics {
+                size,
+                height: (h * k).round().max(24.0_f32),
+                pad_x,
+                icon_px,
+                icon_gap: ICON_GAP,
+                radius: RadiusRule::Capsule,
+                cell_w,
+                gap: CONTROL_GAP,
+            };
+        }
+        // Standard AppKit NSButton geometry: crisp 26 px Regular / 30 px Large push buttons
+        // with continuous 6 px corner radius (not chubby oversized pills).
+        let (h, pad_x) = match size {
+            Size::Compact => (24.0_f32, 10.0_f32),
+            Size::Regular => (26.0_f32, 12.0_f32),
+            Size::Large => (30.0_f32, 16.0_f32),
+        };
+        return ControlMetrics {
+            size,
+            height: (h * k).round().max(24.0_f32),
+            pad_x,
+            icon_px,
+            icon_gap: 6.0_f32,
+            radius: RadiusRule::Fixed(6.0_f32),
+            cell_w,
+            gap: CONTROL_GAP,
+        };
     }
-}
+    if t.gnome_flat {
+        let (h, pad_x) = match size {
+            Size::Compact => (30.0_f32, 12.0_f32),
+            Size::Regular => (34.0_f32, 16.0_f32),
+            Size::Large => (42.0_f32, 20.0_f32),
+        };
+        return ControlMetrics {
+            size,
+            height: (h * k).round().max(24.0_f32),
+            pad_x,
+            icon_px: 15.0_f32,
+            icon_gap: 8.0_f32,
+            radius: RadiusRule::Fixed(9.0_f32),
+            cell_w: 34.0_f32,
+            gap: CONTROL_GAP,
+        };
+    }
+    if t.windows_fluent {
+        let (h, pad_x) = match size {
+            Size::Compact => (28.0_f32, 10.0_f32),
+            Size::Regular => (32.0_f32, 12.0_f32),
+            Size::Large => (40.0_f32, 16.0_f32),
+        };
+        return ControlMetrics {
+            size,
+            height: (h * k).round().max(24.0_f32),
+            pad_x,
+            icon_px: 15.0_f32,
+            icon_gap: 8.0_f32,
+            radius: RadiusRule::Fixed(4.0_f32),
+            cell_w: 32.0_f32,
+            gap: CONTROL_GAP,
+        };
+    }
+    if t.kde_flat {
+        let (h, pad_x) = match size {
+            Size::Compact => (28.0_f32, 8.0_f32),
+            Size::Regular => (30.0_f32, 10.0_f32),
+            Size::Large => (38.0_f32, 16.0_f32),
+        };
+        return ControlMetrics {
+            size,
+            height: (h * k).round().max(24.0_f32),
+            pad_x,
+            icon_px: 15.0_f32,
+            icon_gap: 6.0_f32,
+            radius: RadiusRule::Fixed(5.0_f32),
+            cell_w: 30.0_f32,
+            gap: 6.0_f32,
+        };
+    }
 
-/// True for the capsule family: the macOS skin in every look (glass, plain Dark and Light, High contrast).
-pub fn is_capsule(ctx: &egui::Context) -> bool {
-    crate::theme::is_macos_skin(ctx)
-}
-
-/// The metrics of `size` on `ctx` at its text scale. In the capsule family they are the table above; in the native skins the heights,
-/// padding and radius are the skin's own, and the ink, gap and label are the table's.
-pub fn metrics(ctx: &egui::Context, size: Size) -> ControlMetrics {
-    let k = crate::theme::text_scale(ctx);
-    let body = crate::theme::sizes(ctx).body;
-    let capsule = is_capsule(ctx);
-    let (base_h, ink, cell_w, pad) = match size {
-        Size::Compact => (COMPACT_H, COMPACT_INK, COMPACT_CELL_W, 10.0),
-        Size::Regular => (REGULAR_H, REGULAR_INK, REGULAR_CELL_W, 16.0),
-        Size::Large => (LARGE_H, LARGE_INK, LARGE_CELL_W, 16.0),
-    };
-    let height = if capsule {
-        // Whole device pixels, at the text scale, never under the 24 px target for a hit (the drawn shape may be smaller).
-        crate::icons::snap(ctx, base_h * k)
-    } else {
-        // The skin's own height: its control height for Compact and Regular, its Large for Large.
-        let b = button::size_base(
-            ctx,
-            if size == Size::Compact {
-                ControlSize::Regular
-            } else {
-                ControlSize::Large
-            },
-        );
-        crate::icons::snap(ctx, b * k)
-    };
-    let pad_x = if capsule {
-        pad
-    } else {
-        button::text_button_width_for(ctx, 0.0, false, size.button_size()) / 2.0
+    let (h, pad_x) = match size {
+        Size::Compact => (26.0_f32, 10.0_f32),
+        Size::Regular => (32.0_f32, 12.0_f32),
+        Size::Large => (38.0_f32, 16.0_f32),
     };
     ControlMetrics {
         size,
-        height,
+        height: (h * k).round().max(24.0_f32),
         pad_x,
-        ink: ink * k.max(1.0).min(k),
+        icon_px,
         icon_gap: ICON_GAP,
-        label_px: body,
-        label_semibold: false,
-        radius: if capsule {
-            RadiusRule::Capsule
-        } else {
-            RadiusRule::Fixed(crate::theme::control_radius(ctx))
-        },
-        cell_w: crate::icons::snap(ctx, cell_w * k),
+        radius: RadiusRule::Fixed(t.r_control),
+        cell_w,
         gap: CONTROL_GAP,
     }
 }
 
-/// The height of the row a toolbar or footer of controls of `size` sits in, with the 44 px touch target honoured when `touch`.
-pub fn row_height(ctx: &egui::Context, size: Size, touch: bool) -> f32 {
-    let h = metrics(ctx, size).height.max(button::MIN_TARGET);
-    if touch {
-        h.max(button::TOUCH_TARGET)
-    } else {
-        h
-    }
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// The ink ramp
-// ---------------------------------------------------------------------------------------------------------------------
-
-/// The three inks of a control's content: icon and label share one.
+/// The three-step ink ramp (`Primary`, `Secondary`, `Disabled`) solved against `ground` for AA/3:1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InkRole {
-    /// A control the pointer is on, or a selected one: the theme's text.
     Primary,
-    /// A control at rest: the secondary text (what the reference's cluster icons are).
     Secondary,
-    /// A control that does nothing now.
     Disabled,
 }
 
-/// The ink of `role` on `ground`: from the tokens (text, the dim text raised to 4.5:1, the disabled mix at 3:1).
+/// Solve an accessible ink colour on `ground` for `role`.
 pub fn ink(t: &Tokens, role: InkRole, ground: Rgb) -> Rgb {
     match role {
         InkRole::Primary => t.text,
         InkRole::Secondary => {
-            if bevy_ui_core::tokens::contrast(t.text_dim, ground) >= 4.5 {
+            if contrast_ratio(t.text_dim, ground) >= 4.5_f32 {
                 t.text_dim
             } else {
+                for step in 1..=20 {
+                    let c = lerp_rgb(t.text_dim, t.text, step as f32 * 0.05_f32);
+                    if contrast_ratio(c, ground) >= 4.5_f32 {
+                        return c;
+                    }
+                }
                 t.text
             }
         }
         InkRole::Disabled => {
-            let mut a = 0.40;
-            while a < 1.0
-                && bevy_ui_core::tokens::contrast(button::lerp(ground, t.text, a), ground) < 3.0
-            {
-                a += 0.05;
-            }
-            button::lerp(ground, t.text, a)
-        }
-    }
-}
-
-/// `ink` as a colour.
-pub fn ink_color(t: &Tokens, role: InkRole, ground: Rgb) -> Color32 {
-    let [r, g, b] = ink(t, role, ground);
-    Color32::from_rgb(r, g, b)
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Primitives
-// ---------------------------------------------------------------------------------------------------------------------
-
-/// What an icon button is: its glyph, its accessible name, its tooltip and its state.
-#[derive(Clone, Copy)]
-pub struct IconSpec<'a> {
-    pub icon: Icon,
-    pub name: &'a str,
-    pub hint: Option<&'a str>,
-    pub enabled: bool,
-    pub busy: bool,
-    pub badge: Option<Badge>,
-}
-
-impl<'a> IconSpec<'a> {
-    pub fn new(icon: Icon, name: &'a str) -> Self {
-        IconSpec {
-            icon,
-            name,
-            hint: None,
-            enabled: true,
-            busy: false,
-            badge: None,
-        }
-    }
-    pub fn hint(mut self, hint: &'a str) -> Self {
-        self.hint = Some(hint);
-        self
-    }
-    pub fn enabled(mut self, on: bool) -> Self {
-        self.enabled = on;
-        self
-    }
-    pub fn busy(mut self, on: bool) -> Self {
-        self.busy = on;
-        self
-    }
-    pub fn badge(mut self, b: Badge) -> Self {
-        self.badge = Some(b);
-        self
-    }
-}
-
-/// An icon button of `size` in `rect` (the hit rect): round in the capsule family, the skin's radius elsewhere; hover and pressed are
-/// the ghost fills of the tokens; the kit's focus ring; the icon's ink is the table's. Named for AccessKit; a busy one shows the kit's
-/// spinner in the icon's place.
-pub fn icon_button(
-    ui: &mut Ui,
-    t: &Tokens,
-    rect: Rect,
-    id: egui::Id,
-    size: Size,
-    spec: IconSpec,
-    motion: button::Motion,
-) -> Response {
-    let m = metrics(ui.ctx(), size);
-    let resp = ui.interact(
-        rect,
-        id,
-        if spec.enabled && !spec.busy {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let d = m.height.min(rect.width()).min(rect.height());
-    let shape = Rect::from_center_size(rect.center(), Vec2::splat(d));
-    let corner = if is_capsule(ui.ctx()) {
-        CornerRadius::same(capsule_u8(d))
-    } else {
-        CornerRadius::same(
-            RadiusRule::Fixed(crate::theme::control_radius(ui.ctx()))
-                .of(d)
-                .round() as u8,
-        )
-    };
-    let state = if !spec.enabled {
-        button::State::Disabled
-    } else if resp.is_pointer_button_down_on() {
-        button::State::Pressed
-    } else if resp.hovered() {
-        button::State::Hover
-    } else {
-        button::State::Rest
-    };
-    paint_ghost_fill(ui.painter(), t, shape, corner, state);
-    let ground = t.panel_top;
-    let role = match state {
-        button::State::Disabled => InkRole::Disabled,
-        button::State::Hover | button::State::Pressed => InkRole::Primary,
-        _ => InkRole::Secondary,
-    };
-    let col = ink_color(t, role, ground);
-    if spec.busy {
-        button::paint_busy(
-            ui,
-            shape.center(),
-            [col.r(), col.g(), col.b()],
-            motion,
-            m.ink * 0.36,
-        );
-    } else {
-        icons::paint_fixed(
-            ui.painter(),
-            spec.icon,
-            shape.center(),
-            icons::em_for_ink(spec.icon, m.ink),
-            col,
-        );
-    }
-    if let Some(b) = spec.badge {
-        button::paint_badge(ui, shape, b, t);
-    }
-    if resp.has_focus() {
-        button::paint_ring_on(ui.painter(), shape, t, corner);
-    }
-    button::record_control_r(ui.ctx(), "icon-button", shape, f32::from(corner.nw));
-    crate::a11y::control(
-        ui.ctx(),
-        id,
-        rect,
-        egui::accesskit::Role::Button,
-        spec.name,
-        spec.enabled,
-        spec.busy,
-        |n| {
-            if let Some(h) = spec.hint {
-                n.set_description(h);
-            }
-        },
-    );
-    match spec.hint {
-        Some(h) => resp.on_hover_text(h),
-        None => resp,
-    }
-}
-
-/// The corner of a capsule `height` high, as the `u8` egui takes.
-pub fn capsule_u8(height: f32) -> u8 {
-    button::capsule_radius(height)
-}
-
-/// The ghost fill of a control that has no surface at rest: nothing at rest, the hover step, the pressed step (the tokens', one set for
-/// every icon button, cluster cell and toolbar glyph).
-pub fn paint_ghost_fill(
-    p: &egui::Painter,
-    t: &Tokens,
-    shape: Rect,
-    corner: CornerRadius,
-    state: button::State,
-) {
-    match state {
-        button::State::Hover => {
-            if t.macos_glass || t.glass_material {
-                p.rect_filled(
-                    shape,
-                    corner,
-                    button::render_layer(button::glass_field_layer(t), t.panel_top),
-                );
-            } else {
-                p.rect_filled(shape, corner, rgb(t.hover));
-            }
-        }
-        button::State::Pressed => {
-            let (c, a) = if t.macos_glass || t.glass_material {
-                button::glass_field_layer(t)
-            } else {
-                (t.segment, 1.0)
-            };
-            p.rect_filled(
-                shape,
-                corner,
-                button::render_layer((c, (a + 0.06).min(1.0)), t.panel_top),
-            );
-        }
-        _ => {}
-    }
-}
-
-fn rgb(c: Rgb) -> Color32 {
-    Color32::from_rgb(c[0], c[1], c[2])
-}
-
-/// One cell of a cluster.
-#[derive(Clone, Copy)]
-pub struct ClusterCell<'a> {
-    pub id: egui::Id,
-    pub spec: IconSpec<'a>,
-}
-
-/// A cluster bar: ONE capsule (the glass Secondary layer, the 1 px light edge, the soft top rim; the raised solid fill and the hairline
-/// in the plain looks) holding `cells` icon buttons side by side with equal spacing and no dividers, exactly the title bar's capsule of
-/// search, more, share and new. The bar is `size` high and `cells.len() * cell_w` wide, placed with its top-left at `at`. Returns the bar's
-/// rect and each cell's response.
-pub fn cluster_bar(
-    ui: &mut Ui,
-    t: &Tokens,
-    at: Pos2,
-    size: Size,
-    cells: &[ClusterCell],
-    motion: button::Motion,
-) -> (Rect, Vec<Response>) {
-    let m = metrics(ui.ctx(), size);
-    let bar = Rect::from_min_size(at, Vec2::new(m.cell_w * cells.len() as f32, m.height));
-    button::paint_cluster(ui.painter(), bar, t);
-    let mut out = Vec::new();
-    for (i, c) in cells.iter().enumerate() {
-        let cell = Rect::from_min_size(
-            Pos2::new(bar.min.x + i as f32 * m.cell_w, bar.min.y),
-            Vec2::new(m.cell_w, m.height),
-        );
-        // The hover and pressed fill is a circle one px inside the capsule's height, centred on the cell (a cell is wider than tall).
-        out.push(icon_button(ui, t, cell, c.id, size, c.spec, motion));
-    }
-    (bar, out)
-}
-
-/// The metrics of a status pill: the Large capsule height, padding to the dot of the table, the dot, the table's gap and the body label
-/// in the regular weight.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PillMetrics {
-    pub height: f32,
-    pub pad_x: f32,
-    pub dot: f32,
-    pub gap: f32,
-    pub label_px: f32,
-}
-
-/// The status pill's metrics on `ctx`: the same height as the title bar's cluster, the same padding as a Large control.
-pub fn pill(ctx: &egui::Context) -> PillMetrics {
-    let m = metrics(ctx, Size::Large);
-    PillMetrics {
-        height: m.height,
-        pad_x: m.pad_x,
-        dot: 8.0,
-        gap: m.icon_gap,
-        label_px: m.label_px,
-    }
-}
-
-/// The metrics of a removable chip (a filter chip in the data view): the Compact capsule, the table's padding and label.
-pub fn chip_metrics(ctx: &egui::Context) -> ControlMetrics {
-    metrics(ctx, Size::Compact)
-}
-
-/// The height of a search or text field of `size`: the control's own, so a field and the buttons beside it are one height.
-pub fn field_h(ctx: &egui::Context, size: Size) -> f32 {
-    metrics(ctx, size).height
-}
-
-/// The corner radius of a field: a capsule in the capsule family (so a search field matches the cluster beside it), the skin's own
-/// elsewhere.
-pub fn field_radius(ctx: &egui::Context, height: f32, search: bool) -> Option<CornerRadius> {
-    // A search field is always a capsule here; a text field becomes one at the Large size (34 high), while the Regular 28 high field of a
-    // form row keeps the 8 px radius the form rows are laid out for.
-    (is_capsule(ctx) && (search || height >= crate::button::LARGE_H - 0.5))
-        .then(|| CornerRadius::same(capsule_u8(height)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bevy_ui_core::skin::Skin;
-    use bevy_ui_core::tokens::{Theme, Tokens};
-
-    fn ctx_for(skin: Skin, theme: Theme) -> (egui::Context, Tokens) {
-        let t = Tokens::for_look(theme, false, skin);
-        let ctx = egui::Context::default();
-        crate::theme::install_look_fonts(&ctx, skin, t.macos_glass);
-        crate::theme::apply(&ctx, &t, &skin.metrics(), 1.0, true);
-        (ctx, t)
-    }
-
-    #[test]
-    fn the_capsule_family_is_one_table() {
-        for theme in [
-            Theme::LiquidGlassDark,
-            Theme::LiquidGlassLight,
-            Theme::Dark,
-            Theme::Light,
-        ] {
-            let (ctx, _) = ctx_for(Skin::MacOs, theme);
-            let [c, r, l] = Size::ALL.map(|s| metrics(&ctx, s));
-            assert!(is_capsule(&ctx), "{theme:?}");
-            assert_eq!(
-                (c.height, r.height, l.height),
-                (22.0, 28.0, 32.0),
-                "{theme:?}"
-            );
-            assert_eq!((c.ink, r.ink, l.ink), (12.0, 15.0, 15.0));
-            for m in [c, r, l] {
-                assert_eq!(m.radius, RadiusRule::Capsule);
-                assert!(!m.label_semibold, "no control label is bold");
-                assert_eq!(m.icon_gap, 7.0);
-                assert_eq!(m.gap, 8.0);
-            }
-            assert_eq!(
-                pill(&ctx).height,
-                l.height,
-                "the status pill is as tall as the title bar's cluster"
-            );
-        }
-    }
-
-    #[test]
-    fn a_native_skin_keeps_its_own_height_and_radius_but_the_same_ink() {
-        for skin in [Skin::Gnome, Skin::Windows, Skin::Kde] {
-            let (ctx, _) = ctx_for(skin, Theme::Dark);
-            let r = metrics(&ctx, Size::Regular);
-            assert!(matches!(r.radius, RadiusRule::Fixed(_)), "{skin:?}");
-            assert_eq!(r.ink, REGULAR_INK);
-            assert!(r.height >= 24.0, "{skin:?}: {}", r.height);
-        }
-    }
-
-    #[test]
-    fn the_ink_ramp_reads_on_every_ground() {
-        for skin in [Skin::MacOs, Skin::Gnome, Skin::Windows, Skin::Kde] {
-            for theme in [Theme::Dark, Theme::Light, Theme::LiquidGlassDark] {
-                let (_, t) = ctx_for(skin, theme);
-                for ground in [t.panel_top, t.card, t.dune] {
-                    let c = |r| bevy_ui_core::tokens::contrast(ink(&t, r, ground), ground);
-                    assert!(c(InkRole::Primary) >= 4.5, "{skin:?} {theme:?}");
-                    assert!(c(InkRole::Secondary) >= 4.5, "{skin:?} {theme:?}");
-                    assert!(c(InkRole::Disabled) >= 3.0, "{skin:?} {theme:?}");
+            for step in 4..=20 {
+                let c = lerp_rgb(ground, t.text, step as f32 * 0.05_f32);
+                if contrast_ratio(c, ground) >= 3.0_f32 {
+                    return c;
                 }
             }
+            t.text_dim
+        }
+    }
+}
+
+/// Pre-blend an alpha wash of `t.text` over `ground` (libadwaita / GNOME flat fill model).
+pub fn fg_wash(t: &Tokens, ground: Rgb, alpha: f32) -> Rgb {
+    lerp_rgb(ground, t.text, alpha.clamp(0.0_f32, 1.0_f32))
+}
+
+/// Standard Windows 11 Fluent control elevation border (`#4e4e4e` dark, `#e5e5e5` light).
+pub fn windows_control_edge(t: &Tokens) -> Rgb {
+    if t.scheme == Scheme::Light {
+        lerp_rgb(t.input, [0, 0, 0], 0.12_f32)
+    } else {
+        lerp_rgb(t.input, [255, 255, 255], 0.10_f32)
+    }
+}
+
+// ---- UiClusterBar ------------------------------------------------------------------------------
+
+/// One icon cell inside a [`UiClusterBar`].
+#[derive(Clone, Debug)]
+pub struct ClusterItem {
+    pub icon: Icon,
+    pub name: String,
+    pub active: bool,
+}
+
+impl ClusterItem {
+    pub fn new(icon: Icon, name: impl Into<String>) -> Self {
+        Self {
+            icon,
+            name: name.into(),
+            active: false,
         }
     }
 
-    #[test]
-    fn a_capsule_radius_is_half_the_height() {
-        for h in [22.0f32, 28.0, 32.0, 36.0, 45.0] {
-            assert_eq!(RadiusRule::Capsule.of(h), (h / 2.0).round());
+    pub fn active(mut self, on: bool) -> Self {
+        self.active = on;
+        self
+    }
+}
+
+/// Event emitted on a [`UiClusterBar`] entity when one of its cells is clicked.
+#[derive(EntityEvent, Clone, Debug)]
+pub struct ClusterPressed {
+    pub entity: Entity,
+    pub index: usize,
+    pub name: String,
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+struct ClusterBarRoot {
+    size: Size,
+}
+
+#[derive(Component, Clone, Debug)]
+struct ClusterCell {
+    bar: Entity,
+    index: usize,
+    name: String,
+    active: bool,
+}
+
+/// A grouped action bar: ONE translucent capsule on macOS (evenly spaced icon cells, no dividers)
+/// or an OS-styled linked bar on GNOME / Windows / KDE.
+pub struct UiClusterBar {
+    pub items: Vec<ClusterItem>,
+    pub size: Size,
+}
+
+impl UiClusterBar {
+    pub fn new(items: Vec<ClusterItem>) -> Self {
+        Self {
+            items,
+            size: Size::Regular,
         }
+    }
+
+    pub fn size(mut self, size: Size) -> Self {
+        self.size = size;
+        self
+    }
+
+    pub fn spawn_in(self, parent: &mut ChildSpawnerCommands) -> Entity {
+        let size = self.size;
+        let items = self.items;
+        let mut cmd = parent.spawn((
+            Node {
+                height: Val::Px(32.0_f32),
+                padding: UiRect::axes(Val::Px(3.0_f32), Val::Px(2.0_f32)),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(2.0_f32),
+                border: UiRect::all(Val::Px(1.0_f32)),
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            BorderColor::all(Color::NONE),
+            ClusterBarRoot { size },
+        ));
+        let bar_entity = cmd.id();
+        cmd.with_children(|bar| {
+            for (idx, it) in items.into_iter().enumerate() {
+                bar.spawn((
+                    Node {
+                        width: Val::Px(30.0_f32),
+                        height: Val::Px(26.0_f32),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border_radius: BorderRadius::all(Val::Px(999.0_f32)),
+                        ..default()
+                    },
+                    CoreButton,
+                    Hovered::default(),
+                    TabIndex(0),
+                    FocusRing::inset(),
+                    ax_button(&it.name),
+                    BackgroundColor(Color::NONE),
+                    ClusterCell {
+                        bar: bar_entity,
+                        index: idx,
+                        name: it.name,
+                        active: it.active,
+                    },
+                    children![icon_node(
+                        it.icon,
+                        15.0_f32,
+                        if it.active {
+                            TokenColor::Accent
+                        } else {
+                            TokenColor::Text
+                        }
+                    )],
+                ));
+            }
+        });
+        bar_entity
+    }
+}
+
+/// Plugin maintaining [`UiClusterBar`] layout and click routing.
+pub struct ControlsPlugin;
+
+impl Plugin for ControlsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_observer(on_cluster_activate).add_systems(
+            PostUpdate,
+            (sync_cluster_bars, sync_cluster_cells).in_set(crate::UiStyleSet),
+        );
+    }
+}
+
+fn on_cluster_activate(activate: On<Activate>, cells: Query<&ClusterCell>, mut commands: Commands) {
+    if let Ok(cell) = cells.get(activate.entity) {
+        commands.trigger(ClusterPressed {
+            entity: cell.bar,
+            index: cell.index,
+            name: cell.name.clone(),
+        });
+    }
+}
+
+fn sync_cluster_bars(
+    theme: Res<UiTheme>,
+    mut bars: Query<(
+        Ref<ClusterBarRoot>,
+        &mut Node,
+        &mut BackgroundColor,
+        &mut BorderColor,
+    )>,
+) {
+    let dirty = theme.is_changed();
+    let t = theme.tokens();
+    for (root, mut node, mut bg, mut border) in &mut bars {
+        if !dirty && !root.is_changed() {
+            continue;
+        }
+        let m = control_metrics(t, theme.look.text_scale, root.size);
+        node.height = Val::Px(m.height);
+        node.border_radius = BorderRadius::all(Val::Px(m.corner()));
+        if t.gnome_flat {
+            bg.0 = rgb(fg_wash(t, t.app_bg, 0.10_f32));
+            *border = BorderColor::all(Color::NONE);
+        } else if t.windows_fluent {
+            bg.0 = rgb(t.input);
+            *border = BorderColor::all(rgb(windows_control_edge(t)));
+        } else if t.kde_flat {
+            bg.0 = rgb(t.card);
+            *border = BorderColor::all(rgb(t.line));
+        } else {
+            bg.0 = rgb(capsule_fill_rgb(t));
+            *border = BorderColor::all(rim_color(t));
+        }
+    }
+}
+
+fn sync_cluster_cells(
+    theme: Res<UiTheme>,
+    bars: Query<Ref<ClusterBarRoot>>,
+    mut cells: Query<(
+        Ref<ClusterCell>,
+        Ref<Hovered>,
+        &mut Node,
+        &mut BackgroundColor,
+    )>,
+) {
+    let theme_changed = theme.is_changed();
+    let t = theme.tokens();
+    let r = if t.is_macos_family() {
+        999.0_f32
+    } else if t.gnome_flat {
+        6.0_f32
+    } else if t.windows_fluent {
+        3.0_f32
+    } else {
+        4.0_f32
+    };
+    let rad = BorderRadius::all(Val::Px(r));
+    for (cell, hovered, mut node, mut bg) in &mut cells {
+        let bar_ref = bars.get(cell.bar).ok();
+        let bar_changed = bar_ref.as_ref().is_some_and(|b| b.is_changed());
+        if !theme_changed && !bar_changed && !cell.is_changed() && !hovered.is_changed() {
+            continue;
+        }
+        if let Some(bar) = bar_ref {
+            let m = control_metrics(t, theme.look.text_scale, bar.size);
+            let inner_h = (m.height - 6.0_f32).max(18.0_f32);
+            let inner_w = (m.height - 2.0_f32).max(24.0_f32);
+            if node.height != Val::Px(inner_h) {
+                node.height = Val::Px(inner_h);
+            }
+            if node.width != Val::Px(inner_w) {
+                node.width = Val::Px(inner_w);
+            }
+        }
+        if node.border_radius != rad {
+            node.border_radius = rad;
+        }
+        bg.0 = if cell.active {
+            if t.gnome_flat {
+                rgb(fg_wash(t, t.app_bg, 0.18_f32))
+            } else {
+                rgb(lerp_rgb(t.card, t.accent, 0.20_f32))
+            }
+        } else if hovered.get() {
+            if t.gnome_flat {
+                rgb(fg_wash(t, t.app_bg, 0.08_f32))
+            } else if t.kde_flat {
+                rgb(lerp_rgb(t.card, t.accent, 0.12_f32))
+            } else {
+                rgb(t.hover)
+            }
+        } else {
+            Color::NONE
+        };
     }
 }

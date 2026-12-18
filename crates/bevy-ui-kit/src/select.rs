@@ -1,539 +1,764 @@
-//! Select and dropdown controls (task K1).
-//!
-//! The closed control looks like a secondary button with the current option and a chevron. Click, Enter, Space or the
-//! Down arrow opens a list below it; Up and Down move the highlight, Enter or a click chooses, Escape closes. A reader
-//! gets a combo box with its value and expanded state, and a list option per row with its selected state.
+//! Native Bevy 0.18 dropdown Select control with OS-native chrome (GNOME borderless wash,
+//! macOS recessed pop-up button, Windows 11 ComboBox hairline, KDE Breeze frame) and root-level
+//! portal popup (escaping ancestor `Overflow::clip()` containers like `UiSettingsGroup`).
 
-use crate::button::{
-    ControlSize, Kind, MIN_TARGET, Motion, State, control_h_for, drawn_rect_for,
-    look as button_look, paint_ring, publish, radius_for, resolve, rgb,
+use bevy::a11y::AccessibilityNode;
+use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::picking::events::{Click, Pointer};
+use bevy::picking::hover::Hovered;
+use bevy::prelude::*;
+use bevy::ui::{
+    BorderRadius, BoxShadow, GlobalZIndex, InteractionDisabled, ShadowStyle, UiGlobalTransform,
 };
-use crate::egui::{
-    self, Align, FontId, Key, Layout, Modifiers, Pos2, Rect, Response, Sense, SetOpenCommand,
-    Stroke, StrokeKind, Ui, Vec2, accesskit,
+use bevy::ui_widgets::{Activate, Button as CoreButton, ValueChange};
+use bevy::window::PrimaryWindow;
+use bevy_ui_core::tokens::Scheme;
+
+use crate::a11y::ax_button;
+use crate::controls::{self, Size, fg_wash, windows_control_edge};
+use crate::focus::{FocusRing, FocusTrap, FocusTrapEscape};
+use crate::icons::{EM_SMALL, Icon, icon_node};
+use crate::theme::{
+    FontRole, SurfaceKind, TextRole, TextSizeRole, TokenColor, UiTheme, UiWindowActive, lerp_rgb,
+    rgb, surface_node,
 };
-use bevy_ui_core::tokens::{SPACING, Tokens};
 
-/// The id salt the sidebar gives its sort select; the Windows pair draws that one without an outline (`g3-windows.md` 5.1).
-pub const SIDEBAR_SORT_SALT: &str = "sb-sort-select";
-
-/// A dropdown over a fixed list of option names. The chosen option is an index the caller owns.
-pub struct Select<'a> {
-    name: &'a str,
-    options: &'a [&'a str],
-    enabled: bool,
-    forced: Option<State>,
-    width: f32,
-    salt: Option<egui::Id>,
-    size: ControlSize,
+/// State component on a [`UiSelect`] trigger entity.
+#[derive(Component, Clone, Debug)]
+pub struct UiSelectState {
+    pub label: String,
+    pub options: Vec<String>,
+    pub selected: usize,
+    pub open: bool,
 }
 
-/// The box the glass pop-up button's chevron pair sits in (spec 6.6, `chevron.up.chevron.down`), 16 px square.
-pub const GLASS_CHEVRON_BOX: f32 = 16.0;
+#[derive(Component, Clone, Copy, Debug)]
+struct SelectLabel(Entity);
 
-/// Two small chevrons stacked, one pointing up above one pointing down, in a 16 px box at the right of `rect`, drawn with strokes.
-fn paint_updown_chevrons(ui: &Ui, rect: Rect, col: egui::Color32) {
-    let c = Pos2::new(rect.max.x - 6.0 - GLASS_CHEVRON_BOX / 2.0, rect.center().y);
-    // The icon font's up-and-down carets pair (a sort mark), one weight with every other icon.
-    crate::icons::paint_fixed(
-        ui.painter(),
-        crate::icons::Icon::CaretUpDown,
-        c,
-        crate::icons::em_for_ink(crate::icons::Icon::CaretUpDown, 12.0),
-        col,
-    );
+#[derive(Component, Clone, Copy, Debug)]
+struct SelectChevronBadge;
+
+#[derive(Component, Clone, Copy, Debug)]
+struct SelectChevronIcon;
+
+#[derive(Component, Clone, Copy, Debug)]
+struct SelectOptionInk {
+    row: Entity,
+    is_check: bool,
 }
 
-/// The box the GNOME select's `pan-down` glyph sits in (spec `g2-gnome.md` 6.3), 16 px square, 12 px from the right edge.
-pub const GNOME_PAN_DOWN: f32 = 16.0;
+#[derive(Component, Clone, Copy, Debug)]
+struct SelectPopup(Entity);
 
-/// The `pan-down` glyph: one chevron pointing down in a 16 px box 12 px from the right of `rect`, drawn with strokes.
-fn paint_pan_down(ui: &Ui, rect: Rect, col: egui::Color32) {
-    let c = Pos2::new(rect.max.x - 12.0 - GNOME_PAN_DOWN / 2.0, rect.center().y);
-    crate::icons::paint_fixed(
-        ui.painter(),
-        crate::icons::Icon::CaretDown,
-        c,
-        crate::icons::em_for_ink(crate::icons::Icon::CaretDown, 9.0),
-        col,
-    );
+#[derive(Component, Clone, Copy, Debug)]
+struct SelectBackdrop {
+    popup: Entity,
+    select: Entity,
 }
 
-/// The box the KDE select's `pan-down` glyph sits in (spec `g4-kde.md` 6.3), 16 px square, 8 px from the right edge.
-pub const KDE_PAN_DOWN: f32 = 16.0;
-
-/// The `pan-down` glyph of the KDE select: one chevron pointing down in a 16 px box 8 px from the right of `rect`.
-fn paint_kde_pan_down(ui: &Ui, rect: Rect, col: egui::Color32) {
-    let c = Pos2::new(rect.max.x - 8.0 - KDE_PAN_DOWN / 2.0, rect.center().y);
-    crate::icons::paint_fixed(
-        ui.painter(),
-        crate::icons::Icon::CaretDown,
-        c,
-        crate::icons::em_for_ink(crate::icons::Icon::CaretDown, 9.0),
-        col,
-    );
+#[derive(Component, Clone, Copy, Debug)]
+struct SelectPopupPanel {
+    anchor_left: f32,
+    anchor_top: f32,
+    anchor_bottom: f32,
+    min_width: f32,
 }
 
-/// The box the Windows Fluent combo box's chevron sits in (spec `g3-windows.md` 6.3), 12 px square, 12 px from the right edge.
-pub const WINDOWS_CHEVRON_BOX: f32 = 12.0;
-
-/// The chevron of the Windows Fluent combo box: one down chevron in a 12 px box 12 px from the right of `rect`.
-fn paint_windows_chevron(ui: &Ui, rect: Rect, col: egui::Color32) {
-    let c = Pos2::new(
-        rect.max.x - 12.0 - WINDOWS_CHEVRON_BOX / 2.0,
-        rect.center().y,
-    );
-    crate::icons::paint_fixed(
-        ui.painter(),
-        crate::icons::Icon::CaretDown,
-        c,
-        crate::icons::em_for_ink(crate::icons::Icon::CaretDown, 9.0),
-        col,
-    );
+#[derive(Component, Clone, Copy, Debug)]
+struct SelectOptionRow {
+    select: Entity,
+    index: usize,
 }
 
-/// Height of one row of the open list.
-pub const ROW_H: f32 = 28.0;
+/// Dropdown selector emitting [`ValueChange<usize>`] on the select entity.
+pub struct UiSelect {
+    pub label: String,
+    pub options: Vec<String>,
+    pub selected: usize,
+    pub width: f32,
+    pub disabled: bool,
+}
 
-impl<'a> Select<'a> {
-    /// `name` is what a reader says for the control ("Theme"); the value it holds is the chosen option.
-    pub fn new(name: &'a str, options: &'a [&'a str]) -> Self {
-        debug_assert!(!name.trim().is_empty(), "a select needs an accessible name");
-        debug_assert!(!options.is_empty(), "a select needs at least one option");
-        Select {
-            name,
-            options,
-            enabled: true,
-            forced: None,
-            width: 180.0,
-            salt: None,
-            size: ControlSize::Regular,
+impl UiSelect {
+    pub fn new(
+        label: impl Into<String>,
+        options: impl IntoIterator<Item = impl Into<String>>,
+        selected: usize,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            options: options.into_iter().map(Into::into).collect(),
+            selected,
+            width: 220.0_f32,
+            disabled: false,
         }
-    }
-
-    pub fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
-        self
     }
 
     pub fn width(mut self, width: f32) -> Self {
-        self.width = width.max(MIN_TARGET);
+        self.width = width;
         self
     }
 
-    /// The control size (`ControlSize`): Regular unless said; Large only differs in the macOS glass pair.
-    pub fn size(mut self, size: ControlSize) -> Self {
-        self.size = size;
+    pub fn disabled(mut self, on: bool) -> Self {
+        self.disabled = on;
         self
     }
 
-    /// Draw a fixed state of the closed control (kit board, screenshots).
-    pub fn state(mut self, state: State) -> Self {
-        self.forced = Some(state);
-        self
-    }
+    pub fn spawn_in(self, parent: &mut ChildSpawnerCommands) -> Entity {
+        let current = self.options.get(self.selected).cloned().unwrap_or_default();
+        let mut ax = accesskit::Node::new(accesskit::Role::ComboBox);
+        ax.set_label(format!("{}: {}", self.label, current));
+        ax.set_expanded(false);
+        ax.add_action(accesskit::Action::Click);
+        ax.add_action(accesskit::Action::Focus);
 
-    pub fn id_salt(mut self, salt: impl std::hash::Hash) -> Self {
-        self.salt = Some(egui::Id::new(salt));
-        self
-    }
-
-    /// The select of the sidebar head ("Sort agents", the salt `SIDEBAR_SORT_SALT`) draws no outline in the Windows pair.
-    fn flat_in_head(&self) -> bool {
-        self.salt == Some(egui::Id::new(SIDEBAR_SORT_SALT))
-    }
-
-    /// Show the control. The response is the closed control's; `changed()` says `selected` moved.
-    pub fn show(self, ui: &mut Ui, t: &Tokens, _motion: Motion, selected: &mut usize) -> Response {
-        if self.options.is_empty() {
-            // Nothing to choose from: an inert, empty box of the control's size, and no panic on `len() - 1`.
-            return ui.allocate_response(
-                Vec2::new(self.width, control_h_for(ui.ctx(), self.size)),
-                Sense::hover(),
-            );
-        }
-        *selected = (*selected).min(self.options.len() - 1);
-        let enabled = self.enabled && self.forced != Some(State::Disabled);
-        let (id, rect) =
-            ui.allocate_space(Vec2::new(self.width, control_h_for(ui.ctx(), self.size)));
-        let id = self.salt.map_or(id, |s| ui.make_persistent_id(s));
-        let mut resp = ui.interact(
-            rect,
-            id,
-            if enabled {
-                Sense::click()
-            } else {
-                Sense::hover()
+        let mut cmd = parent.spawn((
+            Node {
+                width: Val::Px(self.width),
+                min_height: Val::Px(30.0_f32),
+                padding: UiRect::axes(Val::Px(10.0_f32), Val::Px(4.0_f32)),
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(8.0_f32),
+                border: UiRect::all(Val::Px(1.0_f32)),
+                border_radius: BorderRadius::all(Val::Px(6.0_f32)),
+                position_type: PositionType::Relative,
+                ..default()
             },
-        );
-        // The hit rect is the slot (24 px at the least); the box is drawn at the skin's control height, centred in it.
-        let rect = drawn_rect_for(ui.ctx(), rect, self.size);
-        let popup_id = resp.id.with("popup");
-        crate::popover::note_anchor(ui.ctx(), &format!("select:{}", self.name), resp.rect);
-        let open = enabled
-            && ui
-                .data(|d| d.get_temp::<bool>(popup_id.with("open-flag")))
-                .unwrap_or(false);
-
-        // Down arrow on the focused closed control opens it, like a click does.
-        let mut command = resp.clicked().then_some(SetOpenCommand::Toggle);
-        if enabled
-            && resp.has_focus()
-            && !open
-            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown))
-        {
-            command = Some(SetOpenCommand::Bool(true));
-        }
-
-        let r = resolve(&resp, enabled, false, self.forced);
-        let state = if open { State::Pressed } else { r.state };
-        // The KDE select is the field (spec 6.3): the field fill, a 1 px frame and the accent frame under the pointer or while open.
-        let lk = if t.kde_flat {
-            crate::field::kde_look(t, state)
-        } else {
-            button_look(t, Kind::Secondary, state)
-        };
-        let corner = radius_for(ui.ctx(), rect.height(), self.size);
-        let glass = t.macos_glass;
-        let gnome = t.gnome_flat;
-        let windows = t.windows_fluent;
-        let kde = t.kde_flat;
-        if ui.is_rect_visible(rect) {
-            if kde {
-                ui.painter()
-                    .rect_filled(rect, corner, rgb(lk.fill.unwrap_or(t.input)));
-                if let Some(e) = lk.edge {
-                    ui.painter().rect_stroke(
-                        rect,
-                        corner,
-                        Stroke::new(1.0, rgb(e)),
-                        StrokeKind::Inside,
-                    );
-                }
-                crate::button::record_control_r(ui.ctx(), "select", rect, f32::from(corner.nw));
-            } else if windows {
-                // A combo box is a standard button (spec `g3-windows.md` 6.3): its fill and hairline, the darker bottom edge in the
-                // light theme.
-                ui.painter().rect_filled(
-                    rect,
-                    corner,
-                    rgb(lk.fill.unwrap_or(crate::button::control_fill(t))),
-                );
-                // The sidebar head's Recent select is a fill with no outline (spec 5.1: "fills, no outlined rects").
-                if let Some(e) = lk.edge.filter(|_| !self.flat_in_head()) {
-                    crate::button::paint_windows_edge(ui.painter(), rect, corner, t, e, true);
-                }
-                crate::button::record_control_r(ui.ctx(), "select", rect, f32::from(corner.nw));
-            } else if gnome {
-                // The field fill and no stroke (spec 6.3).
-                ui.painter()
-                    .rect_filled(rect, corner, rgb(lk.fill.unwrap_or(t.input)));
-                crate::button::record_control_r(ui.ctx(), "select", rect, f32::from(corner.nw));
-            } else if glass {
-                // A pop-up button (spec 6.6): the Secondary fill (translucent, no stroke).
-                let layer = if state == State::Disabled {
-                    crate::button::glass_secondary_layer(t)
-                } else {
-                    crate::button::stack(&crate::button::glass_layers(t, Kind::Secondary, state))
-                };
-                ui.painter().rect_filled(
-                    rect,
-                    corner,
-                    crate::button::render_layer(layer, t.panel_top),
-                );
-                crate::button::record_control_r(ui.ctx(), "select", rect, f32::from(corner.nw));
-            } else {
-                ui.painter().rect_filled(
-                    rect,
-                    corner,
-                    rgb(lk.fill.unwrap_or(crate::button::control_fill(t))),
-                );
-                if let Some(e) = lk.edge {
-                    ui.painter().rect_stroke(
-                        rect,
-                        corner,
-                        Stroke::new(1.0, rgb(e)),
-                        StrokeKind::Inside,
-                    );
-                }
-            }
-            let pad = SPACING[2];
-            let col = if glass && state == State::Disabled {
-                let c = t.text;
-                egui::Color32::from_rgba_unmultiplied(
-                    c[0],
-                    c[1],
-                    c[2],
-                    (crate::button::glass_disabled_alpha(t) * 255.0).round() as u8,
-                )
-            } else {
-                rgb(lk.text)
-            };
-            // One line held to the room the chevron leaves, with an ellipsis, so a large text never cuts a word in half.
-            let mut job = egui::text::LayoutJob::simple_singleline(
-                self.options[*selected].to_string(),
-                FontId::proportional(crate::theme::sizes(ui.ctx()).body),
-                col,
-            );
-            job.wrap = egui::text::TextWrapping {
-                max_width: (rect.width()
-                    - 2.0 * pad
-                    - if glass {
-                        GLASS_CHEVRON_BOX
-                    } else if gnome {
-                        GNOME_PAN_DOWN
-                    } else if windows {
-                        WINDOWS_CHEVRON_BOX
-                    } else if kde {
-                        KDE_PAN_DOWN
-                    } else {
-                        14.0
-                    })
-                .max(8.0),
-                max_rows: 1,
-                break_anywhere: true,
-                overflow_character: Some('\u{2026}'),
-            };
-            let g = ui.painter().layout_job(job);
-            ui.painter().galley(
-                Pos2::new(rect.min.x + pad, rect.center().y - g.size().y / 2.0),
-                g,
-                col,
-            );
-            if glass {
-                paint_updown_chevrons(ui, rect, col);
-            } else if gnome {
-                paint_pan_down(ui, rect, col);
-            } else if windows {
-                paint_windows_chevron(ui, rect, col);
-            } else if kde {
-                paint_kde_pan_down(ui, rect, col);
-            } else {
-                // The chevron: a down caret, or up while open (the icon font's).
-                let c = Pos2::new(rect.max.x - pad - 4.0, rect.center().y);
-                let icon = if open {
-                    crate::icons::Icon::CaretUp
-                } else {
-                    crate::icons::Icon::CaretDown
-                };
-                crate::icons::paint_fixed(
-                    ui.painter(),
-                    icon,
-                    c,
-                    crate::icons::em_for_ink(icon, 9.0),
-                    col,
-                );
-            }
-            if r.ring {
-                paint_ring(ui, rect, t, corner);
-            }
-        }
-
-        let mut chosen: Option<usize> = None;
-        let hl_id = popup_id.with("highlight");
-        let open_id = popup_id.with("open-flag");
-        let want_open = match command {
-            Some(SetOpenCommand::Toggle) => !open,
-            Some(SetOpenCommand::Bool(b)) => b,
-            None => open,
-        } && enabled;
-        let mut open_now = want_open;
-        if want_open {
-            // One popup path for every select: anchored to the box, as wide as the box (wider when a label needs it), on the kit surface.
-            let label_w = self
-                .options
-                .iter()
-                .map(|o| {
-                    let font = FontId::proportional(crate::theme::sizes(ui.ctx()).body);
-                    ui.painter()
-                        .layout_no_wrap((*o).to_string(), font, egui::Color32::WHITE)
-                        .size()
-                        .x
-                })
-                .fold(0.0, f32::max);
-            let m = crate::popover::metrics(t);
-            let need = label_w
-                + SPACING[1]
-                + if glass { 14.0 } else { 6.0 }
-                + 16.0
-                + 2.0 * (f32::from(m.pad) + m.stroke);
-            let popover = crate::popover::Popover::new(popup_id, rect)
-                .width(rect.width().max(need))
-                .gap(if glass { 2.0 } else { crate::popover::GAP });
-            let (shown, _) = popover.show(ui.ctx(), t, |ui| {
-                ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
-                    list(
-                        ui,
-                        t,
-                        self.name,
-                        self.options,
-                        *selected,
-                        hl_id,
-                        &mut chosen,
-                    )
-                });
-            });
-            if let Some(close) = shown.closed {
-                open_now = false;
-                if close == crate::popover::Close::Escape {
-                    resp.request_focus();
-                }
-            }
-        }
-        if let Some(i) = chosen {
-            if i != *selected {
-                *selected = i;
-                resp.mark_changed();
-            }
-            open_now = false;
-        }
-        if open_now != open || (!open_now && command.is_some()) {
-            ui.data_mut(|d| d.insert_temp(open_id, open_now));
-            if !open_now {
-                ui.data_mut(|d| d.remove_temp::<usize>(hl_id));
-                crate::popover::Popover::forget(ui.ctx(), popup_id);
-            }
-        }
-
-        let expanded = open;
-        let value = self.options[*selected];
-        publish(
-            ui,
-            &resp,
-            accesskit::Role::ComboBox,
-            self.name,
-            enabled,
-            false,
-            |n| {
-                n.set_value(value);
-                if expanded {
-                    n.set_expanded(true);
-                } else {
-                    n.set_expanded(false);
-                }
+            CoreButton,
+            Hovered::default(),
+            TabIndex(0),
+            FocusRing::new(),
+            AccessibilityNode::from(ax),
+            BackgroundColor::default(),
+            BorderColor::default(),
+            BoxShadow::default(),
+            UiSelectState {
+                label: self.label,
+                options: self.options,
+                selected: self.selected,
+                open: false,
             },
-        );
-        resp
+        ));
+        if self.disabled {
+            cmd.insert(InteractionDisabled);
+        }
+        let select_entity = cmd.id();
+        cmd.with_children(|p| {
+            p.spawn((
+                SelectLabel(select_entity),
+                Text::new(current),
+                TextFont::default(),
+                TextColor::WHITE,
+                TextRole::body(),
+            ));
+            p.spawn((
+                SelectChevronBadge,
+                Node {
+                    width: Val::Px(18.0_f32),
+                    height: Val::Px(18.0_f32),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border_radius: BorderRadius::all(Val::Px(4.5_f32)),
+                    ..default()
+                },
+                BackgroundColor(Color::NONE),
+                children![(
+                    SelectChevronIcon,
+                    icon_node(Icon::CaretUpDown, 12.0_f32, TokenColor::TextDim),
+                )],
+            ));
+        });
+        select_entity
     }
 }
 
-/// The open list: rows with a chosen mark, a hover wash and a keyboard highlight.
-fn list(
-    ui: &mut Ui,
-    t: &Tokens,
-    name: &str,
-    options: &[&str],
-    selected: usize,
-    hl_id: egui::Id,
-    chosen: &mut Option<usize>,
+/// Plugin managing root-level select popups, click-outside & Escape dismissal, and option picking.
+pub struct SelectPlugin;
+
+impl Plugin for SelectPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_observer(on_select_activate)
+            .add_observer(on_select_option_activate)
+            .add_observer(on_select_backdrop_click)
+            .add_observer(on_select_escape)
+            .add_systems(
+                PostUpdate,
+                (
+                    sync_select_visuals.before(crate::theme::ThemeSyncSet),
+                    clamp_select_popups,
+                )
+                    .in_set(crate::UiStyleSet),
+            );
+    }
+}
+
+fn close_all_popups(
+    popups: &Query<(Entity, &SelectPopup)>,
+    selects: &mut Query<(
+        &mut UiSelectState,
+        Option<&UiGlobalTransform>,
+        Option<&ComputedNode>,
+    )>,
+    commands: &mut Commands,
 ) {
-    let mut hl: usize = ui.data(|d| d.get_temp(hl_id)).unwrap_or(selected);
-    let last = options.len() - 1;
-    if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown)) {
-        hl = (hl + 1).min(last);
-    }
-    if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp)) {
-        hl = hl.saturating_sub(1);
-    }
-    if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
-        *chosen = Some(hl);
-    }
-    ui.data_mut(|d| d.insert_temp(hl_id, hl));
-    let list_id = ui.id();
-    crate::a11y::publish(ui.ctx(), list_id, accesskit::Role::ListBox, name, |_| {});
-    let pad = SPACING[1];
-    let font = FontId::proportional(crate::theme::sizes(ui.ctx()).body);
-    for (i, opt) in options.iter().enumerate() {
-        let w = ui.available_width();
-        let row_h = crate::popover::metrics(t).row_h;
-        let (id, rect) = ui.allocate_space(Vec2::new(w, row_h));
-        let resp = ui.interact(rect, id, Sense::click());
-        let is_sel = i == selected;
-        let lit = resp.hovered() || i == hl;
-        let glass = t.macos_glass;
-        let fill = if glass {
-            // The Primary fill under the pointer or the keyboard (a Mac menu row), nothing on the chosen row but its check.
-            lit.then_some(t.accent)
-        } else if lit {
-            Some(t.hover)
-        } else if is_sel {
-            Some(t.segment)
-        } else {
-            None
-        };
-        if resp.hovered() {
-            hl = i;
-            ui.data_mut(|d| d.insert_temp(hl_id, hl));
+    for (pe, p) in popups.iter() {
+        commands.entity(pe).despawn();
+        if let Ok((mut other, ..)) = selects.get_mut(p.0) {
+            other.open = false;
         }
-        let corner = if glass {
-            egui::CornerRadius::same(crate::menu::POPOVER_ROW_RADIUS)
-        } else {
-            egui::CornerRadius::same(
-                (crate::theme::control_radius(ui.ctx()) - 2.0)
-                    .max(2.0)
-                    .round() as u8,
-            )
-        };
-        if glass {
-            if fill.is_some() {
-                // The Primary fill with white text, radius 4, inset 4 by the popover frame.
-                ui.painter()
-                    .rect_filled(rect, corner, crate::menu::popover_row_fill(t));
-                crate::button::record_control(ui.ctx(), "popover-row", rect);
-            }
-        } else if let Some(f) = fill {
-            ui.painter().rect_filled(rect, corner, rgb(f));
+    }
+}
+
+fn on_select_escape(
+    esc: On<FocusTrapEscape>,
+    popups: Query<&SelectPopup>,
+    mut selects: Query<&mut UiSelectState>,
+    mut commands: Commands,
+) {
+    if let Ok(p) = popups.get(esc.entity) {
+        if let Ok(mut st) = selects.get_mut(p.0) {
+            st.open = false;
         }
-        let ink = if glass && lit {
-            crate::menu::popover_row_ink(t)
-        } else {
-            t.text
-        };
-        if is_sel && glass {
-            // A check mark at the left, in the text colour (no accent bar in the glass pair).
-            let c = Pos2::new(rect.min.x + 12.0, rect.center().y);
-            crate::icons::paint_fixed(
-                ui.painter(),
-                crate::icons::Icon::Check,
-                c,
-                crate::icons::em_for_ink(crate::icons::Icon::Check, 10.0),
-                rgb(ink),
-            );
-        } else if is_sel {
-            // A chosen row says so without colour: a 2 px bar on the left edge in the accent.
-            let bar = Rect::from_min_size(
-                Pos2::new(rect.min.x + 2.0, rect.min.y + 6.0),
-                Vec2::new(2.0, row_h - 12.0),
-            );
-            ui.painter()
-                .rect_filled(bar, egui::CornerRadius::same(1), rgb(t.accent));
+        commands.entity(esc.entity).despawn();
+    }
+}
+
+fn on_select_backdrop_click(
+    click: On<Pointer<Click>>,
+    backdrops: Query<&SelectBackdrop>,
+    mut selects: Query<&mut UiSelectState>,
+    mut commands: Commands,
+) {
+    if let Ok(b) = backdrops.get(click.entity) {
+        if let Ok(mut st) = selects.get_mut(b.select) {
+            st.open = false;
         }
-        let g = ui
-            .painter()
-            .layout_no_wrap((*opt).to_string(), font.clone(), rgb(ink));
-        ui.painter().galley(
-            Pos2::new(
-                rect.min.x + pad + if glass { 14.0 } else { 6.0 },
-                rect.center().y - g.size().y / 2.0,
-            ),
-            g,
-            rgb(ink),
-        );
-        publish(
-            ui,
-            &resp,
-            accesskit::Role::ListBoxOption,
-            opt,
-            true,
-            false,
-            |n| {
-                n.set_selected(is_sel);
-                n.set_position_in_set(i + 1);
-                n.set_size_of_set(options.len());
+        commands.entity(b.popup).despawn();
+    }
+}
+
+fn on_select_activate(
+    activate: On<Activate>,
+    mut selects: Query<(
+        &mut UiSelectState,
+        Option<&UiGlobalTransform>,
+        Option<&ComputedNode>,
+    )>,
+    popups: Query<(Entity, &SelectPopup)>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Option<Res<UiScale>>,
+    mut commands: Commands,
+) {
+    let was_open = selects
+        .get(activate.entity)
+        .map(|(st, ..)| st.open)
+        .unwrap_or(false);
+    if selects.get(activate.entity).is_err() {
+        return;
+    }
+
+    // Always close any open select popup (including this one if toggling closed).
+    close_all_popups(&popups, &mut selects, &mut commands);
+
+    if was_open {
+        return;
+    }
+
+    let Ok((mut st, xform, computed)) = selects.get_mut(activate.entity) else {
+        return;
+    };
+    st.open = true;
+    let options = st.options.clone();
+    let selected = st.selected;
+    let select = activate.entity;
+
+    let (anchor_left, anchor_top, anchor_bottom, min_width) =
+        if let (Some(xf), Some(cn)) = (xform, computed) {
+            let inv = cn.inverse_scale_factor();
+            let size = cn.size() * inv;
+            let center = xf.translation * inv;
+            let left = (center.x - size.x * 0.5_f32).max(8.0_f32);
+            let top = (center.y - size.y * 0.5_f32).max(8.0_f32);
+            let bottom = center.y + size.y * 0.5_f32 + 4.0_f32;
+            (left, top, bottom, size.x.max(160.0_f32))
+        } else {
+            (16.0_f32, 16.0_f32, 52.0_f32, 220.0_f32)
+        };
+
+    let (initial_left, initial_top) = if let Ok(win) = windows.single() {
+        let scale = ui_scale
+            .as_deref()
+            .map(|s| s.0.max(0.1_f32))
+            .unwrap_or(1.0_f32);
+        let vw = win.width() / scale;
+        let vh = win.height() / scale;
+        let est_h = (options.len() as f32 * 28.0_f32 + 12.0_f32).min(vh - 16.0_f32);
+        let left = anchor_left.clamp(8.0_f32, (vw - min_width - 8.0_f32).max(8.0_f32));
+        let top = if anchor_bottom + est_h <= vh - 8.0_f32 {
+            anchor_bottom
+        } else {
+            (anchor_top - est_h - 4.0_f32).max(8.0_f32)
+        };
+        (left, top)
+    } else {
+        (anchor_left, anchor_bottom)
+    };
+
+    // Spawn root-level portal overlay so ancestor Overflow::clip() (e.g. UiSettingsGroup) never clips it.
+    let mut overlay = commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(0.0_f32),
+            left: Val::Px(0.0_f32),
+            width: Val::Percent(100.0_f32),
+            height: Val::Percent(100.0_f32),
+            ..default()
+        },
+        GlobalZIndex(240),
+        SelectPopup(select),
+        FocusTrap::modal(Some(select)),
+    ));
+    let popup_id = overlay.id();
+    overlay.with_children(|layer| {
+        layer.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(0.0_f32),
+                left: Val::Px(0.0_f32),
+                width: Val::Percent(100.0_f32),
+                height: Val::Percent(100.0_f32),
+                ..default()
             },
-        );
-        if resp.clicked() {
-            *chosen = Some(i);
+            BackgroundColor(Color::NONE),
+            SelectBackdrop {
+                popup: popup_id,
+                select,
+            },
+        ));
+
+        layer
+            .spawn((
+                SelectPopupPanel {
+                    anchor_left,
+                    anchor_top,
+                    anchor_bottom,
+                    min_width,
+                },
+                surface_node(
+                    SurfaceKind::Popover,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        top: Val::Px(initial_top),
+                        left: Val::Px(initial_left),
+                        min_width: Val::Px(min_width),
+                        flex_direction: FlexDirection::Column,
+                        padding: UiRect::all(Val::Px(4.0_f32)),
+                        row_gap: Val::Px(2.0_f32),
+                        border: UiRect::all(Val::Px(1.0_f32)),
+                        ..default()
+                    },
+                ),
+            ))
+            .with_children(|menu| {
+                for (index, label) in options.into_iter().enumerate() {
+                    let is_sel = index == selected;
+                    let mut row_cmd = menu.spawn((
+                        Node {
+                            width: Val::Percent(100.0_f32),
+                            min_height: Val::Px(26.0_f32),
+                            padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(3.0_f32)),
+                            justify_content: JustifyContent::FlexStart,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(6.0_f32),
+                            border_radius: BorderRadius::all(Val::Px(5.0_f32)),
+                            ..default()
+                        },
+                        CoreButton,
+                        SelectOptionRow { select, index },
+                        Hovered::default(),
+                        TabIndex(0),
+                        FocusRing::inset(),
+                        ax_button(&label),
+                        BackgroundColor::default(),
+                    ));
+                    let row_id = row_cmd.id();
+                    row_cmd.with_children(|row| {
+                        // Dedicated left checkmark column (authentic macOS NSPopUpButton / NSMenu).
+                        row.spawn(Node {
+                            width: Val::Px(14.0_f32),
+                            height: Val::Px(14.0_f32),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        })
+                        .with_children(|slot| {
+                            if is_sel {
+                                slot.spawn((
+                                    SelectOptionInk {
+                                        row: row_id,
+                                        is_check: true,
+                                    },
+                                    icon_node(Icon::Check, EM_SMALL, TokenColor::Accent),
+                                ));
+                            }
+                        });
+                        row.spawn((
+                            SelectOptionInk {
+                                row: row_id,
+                                is_check: false,
+                            },
+                            Text::new(label),
+                            TextFont::default(),
+                            TextColor::WHITE,
+                            TextRole {
+                                color: TokenColor::Text,
+                                size: TextSizeRole::Body,
+                                font: if is_sel {
+                                    FontRole::Semibold
+                                } else {
+                                    FontRole::Ui
+                                },
+                            },
+                        ));
+                    });
+                }
+            });
+    });
+}
+
+fn clamp_select_popups(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Option<Res<UiScale>>,
+    mut panels: Query<(&SelectPopupPanel, Ref<ComputedNode>, &mut Node)>,
+) {
+    let Ok(win) = windows.single() else { return };
+    let scale = ui_scale
+        .as_deref()
+        .map(|s| s.0.max(0.1_f32))
+        .unwrap_or(1.0_f32);
+    let vw = win.width() / scale;
+    let vh = win.height() / scale;
+    for (p, computed, mut node) in &mut panels {
+        if !computed.is_changed() {
+            continue;
+        }
+        let inv = computed.inverse_scale_factor();
+        let pw = (computed.size().x * inv).max(p.min_width);
+        let ph = computed.size().y * inv;
+        let left = p
+            .anchor_left
+            .clamp(8.0_f32, (vw - pw - 8.0_f32).max(8.0_f32));
+        let top = if p.anchor_bottom + ph <= vh - 8.0_f32 {
+            p.anchor_bottom
+        } else {
+            (p.anchor_top - ph - 4.0_f32).clamp(8.0_f32, (vh - ph - 8.0_f32).max(8.0_f32))
+        };
+        if node.left != Val::Px(left) {
+            node.left = Val::Px(left);
+        }
+        if node.top != Val::Px(top) {
+            node.top = Val::Px(top);
+        }
+    }
+}
+
+fn on_select_option_activate(
+    activate: On<Activate>,
+    rows: Query<&SelectOptionRow>,
+    mut selects: Query<&mut UiSelectState>,
+    popups: Query<(Entity, &SelectPopup)>,
+    mut commands: Commands,
+) {
+    let Ok(row) = rows.get(activate.entity) else {
+        return;
+    };
+    if let Ok(mut st) = selects.get_mut(row.select) {
+        st.selected = row.index;
+        st.open = false;
+        commands.trigger(ValueChange {
+            source: row.select,
+            value: row.index,
+        });
+    }
+    for (pe, p) in &popups {
+        if p.0 == row.select {
+            commands.entity(pe).despawn();
+        }
+    }
+}
+
+type SelectRowFilter = (
+    With<SelectOptionRow>,
+    Without<UiSelectState>,
+    Without<SelectChevronBadge>,
+);
+
+type SelectTriggerQuery<'a> = (
+    Ref<'a, UiSelectState>,
+    Ref<'a, Hovered>,
+    &'a mut BackgroundColor,
+    &'a mut BorderColor,
+    &'a mut Node,
+    Option<&'a mut BoxShadow>,
+    &'a mut AccessibilityNode,
+);
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn sync_select_visuals(
+    theme: Res<UiTheme>,
+    window_active: Option<Res<UiWindowActive>>,
+    mut selects: Query<
+        SelectTriggerQuery<'_>,
+        (Without<SelectChevronBadge>, Without<SelectOptionRow>),
+    >,
+    mut badges: Query<
+        (Ref<SelectChevronBadge>, &mut BackgroundColor),
+        (Without<UiSelectState>, Without<SelectOptionRow>),
+    >,
+    mut chevron_icons: Query<(Ref<SelectChevronIcon>, &mut TextRole), Without<SelectOptionInk>>,
+    mut labels: Query<(&SelectLabel, &mut Text)>,
+    mut rows: Query<(Ref<Hovered>, &mut BackgroundColor), SelectRowFilter>,
+    mut row_inks: Query<(Ref<SelectOptionInk>, &mut TextRole), Without<SelectChevronIcon>>,
+) {
+    let theme_changed = theme.is_changed();
+    let active_changed = window_active.as_ref().is_some_and(|w| w.is_changed());
+    let is_active = window_active.as_ref().is_none_or(|w| w.0);
+    let t = theme.tokens();
+    let dark = t.scheme != Scheme::Light;
+    let m = controls::control_metrics(t, theme.look.text_scale, Size::Regular);
+
+    for (st, hovered, mut bg, mut border, mut node, shadow, mut ax) in &mut selects {
+        if !theme_changed && !active_changed && !st.is_changed() && !hovered.is_changed() {
+            continue;
+        }
+        let mh = Val::Px(m.height);
+        if node.min_height != mh {
+            node.min_height = mh;
+        }
+        if t.gnome_flat {
+            let rad = BorderRadius::all(Val::Px(9.0_f32));
+            if node.border_radius != rad {
+                node.border_radius = rad;
+            }
+            if node.border != UiRect::ZERO {
+                node.border = UiRect::ZERO;
+            }
+            *border = BorderColor::all(Color::NONE);
+            let a = if st.open {
+                0.20_f32
+            } else if hovered.get() {
+                0.15_f32
+            } else {
+                0.10_f32
+            };
+            bg.0 = rgb(fg_wash(t, t.app_bg, a));
+            if let Some(mut sh) = shadow {
+                sh.0.clear();
+            }
+        } else if t.windows_fluent {
+            let rad = BorderRadius::all(Val::Px(4.0_f32));
+            if node.border_radius != rad {
+                node.border_radius = rad;
+            }
+            let b = UiRect::all(Val::Px(1.0_f32));
+            if node.border != b {
+                node.border = b;
+            }
+            *border = BorderColor::all(if st.open {
+                rgb(t.accent)
+            } else {
+                rgb(windows_control_edge(t))
+            });
+            bg.0 = rgb(if hovered.get() || st.open {
+                t.hover
+            } else {
+                t.input
+            });
+            if let Some(mut sh) = shadow {
+                sh.0.clear();
+            }
+        } else if t.kde_flat {
+            let rad = BorderRadius::all(Val::Px(5.0_f32));
+            if node.border_radius != rad {
+                node.border_radius = rad;
+            }
+            let b = UiRect::all(Val::Px(1.0_f32));
+            if node.border != b {
+                node.border = b;
+            }
+            *border = BorderColor::all(if st.open || hovered.get() {
+                rgb(t.accent)
+            } else {
+                rgb(t.line)
+            });
+            bg.0 = rgb(if hovered.get() || st.open {
+                lerp_rgb(t.card, t.accent, 0.10_f32)
+            } else {
+                t.card
+            });
+            if let Some(mut sh) = shadow {
+                sh.0.clear();
+            }
+        } else if t.is_macos_family() {
+            // AppKit NSPopUpButton: crisp raised bezel + right padding tucked around blue chevron badge.
+            let rad =
+                BorderRadius::all(Val::Px(if t.glass_material { 999.0_f32 } else { 6.0_f32 }));
+            if node.border_radius != rad {
+                node.border_radius = rad;
+            }
+            let pad = UiRect {
+                left: Val::Px(10.0_f32),
+                right: Val::Px(4.0_f32),
+                top: Val::Px(3.0_f32),
+                bottom: Val::Px(3.0_f32),
+            };
+            if node.padding != pad {
+                node.padding = pad;
+            }
+            let b = UiRect::all(Val::Px(1.0_f32));
+            if node.border != b {
+                node.border = b;
+            }
+            *border = BorderColor::all(if dark {
+                Color::srgba(1.0_f32, 1.0_f32, 1.0_f32, 0.13_f32)
+            } else {
+                Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.14_f32)
+            });
+            let base = if dark {
+                [0x3c, 0x3c, 0x40]
+            } else {
+                [255, 255, 255]
+            };
+            bg.0 = rgb(if hovered.get() || st.open {
+                lerp_rgb(base, t.text, if dark { 0.08_f32 } else { 0.05_f32 })
+            } else {
+                base
+            });
+            if let Some(mut sh) = shadow {
+                let want = BoxShadow(vec![ShadowStyle {
+                    color: Color::srgba(
+                        0.0_f32,
+                        0.0_f32,
+                        0.0_f32,
+                        if dark { 0.26_f32 } else { 0.12_f32 },
+                    ),
+                    x_offset: Val::Px(0.0_f32),
+                    y_offset: Val::Px(0.75_f32),
+                    spread_radius: Val::Px(0.0_f32),
+                    blur_radius: Val::Px(1.75_f32),
+                }]);
+                if *sh != want {
+                    *sh = want;
+                }
+            }
+        } else {
+            let rad = BorderRadius::all(Val::Px(t.r_control));
+            if node.border_radius != rad {
+                node.border_radius = rad;
+            }
+            let b = UiRect::all(Val::Px(1.0_f32));
+            if node.border != b {
+                node.border = b;
+            }
+            bg.0 = if hovered.get() || st.open {
+                rgb(t.hover)
+            } else {
+                rgb(t.input)
+            };
+            *border = BorderColor::all(if st.open {
+                rgb(t.accent)
+            } else {
+                rgb(t.border)
+            });
+            if let Some(mut sh) = shadow {
+                sh.0.clear();
+            }
+        }
+        if st.is_changed() {
+            let current = st
+                .options
+                .get(st.selected)
+                .map(String::as_str)
+                .unwrap_or("");
+            ax.set_label(format!("{}: {}", st.label, current));
+            ax.set_expanded(st.open);
+        }
+    }
+    for (badge, mut bbg) in &mut badges {
+        if !theme_changed && !active_changed && !badge.is_changed() {
+            continue;
+        }
+        bbg.0 = if t.is_macos_family() {
+            if is_active {
+                rgb(t.accent)
+            } else {
+                rgb(if dark {
+                    [0x50, 0x50, 0x55]
+                } else {
+                    [0xc7, 0xc7, 0xcc]
+                })
+            }
+        } else {
+            Color::NONE
+        };
+    }
+    for (icon, mut role) in &mut chevron_icons {
+        if !theme_changed && !active_changed && !icon.is_changed() {
+            continue;
+        }
+        let want = if t.is_macos_family() && is_active {
+            TokenColor::OnAccent
+        } else {
+            TokenColor::TextDim
+        };
+        if role.color != want {
+            role.color = want;
+        }
+    }
+    for (lbl, mut text) in &mut labels {
+        if let Ok((st, ..)) = selects.get(lbl.0)
+            && st.is_changed()
+            && let Some(val) = st.options.get(st.selected)
+            && text.0 != *val
+        {
+            text.0 = val.clone();
+        }
+    }
+    for (hovered, mut bg) in &mut rows {
+        if !theme_changed && !hovered.is_changed() {
+            continue;
+        }
+        bg.0 = if hovered.get() {
+            if t.is_macos_family() {
+                rgb(t.accent)
+            } else {
+                rgb(t.hover)
+            }
+        } else {
+            Color::NONE
+        };
+    }
+    for (ink, mut role) in &mut row_inks {
+        let Ok((hovered, _)) = rows.get(ink.row) else {
+            continue;
+        };
+        if !theme_changed && !hovered.is_changed() && !ink.is_changed() {
+            continue;
+        }
+        let want = if hovered.get() && t.is_macos_family() {
+            TokenColor::OnAccent
+        } else if ink.is_check {
+            if t.is_macos_family() {
+                TokenColor::Text
+            } else {
+                TokenColor::Accent
+            }
+        } else {
+            TokenColor::Text
+        };
+        if role.color != want {
+            role.color = want;
         }
     }
 }

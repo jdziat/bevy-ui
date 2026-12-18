@@ -5,11 +5,11 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
-# The Bevy plugin: skin and theme resolution, OS following, user theme files with hot reload, native window chrome.
+# The Bevy plugin: skin and theme resolution, OS following, user theme files with hot reload, native ECS chrome and dialogs.
 [dependencies]
 bevy-ui-core = { path = "../bevy-ui-core" }
 bevy-ui-kit = { path = "../bevy-ui-kit" }
-# Only what a windowed 2D UI needs: no audio, gamepad, 3D, glTF or scene stack (so no ALSA on Linux, no CoreAudio SDK on macOS).
+# Only what a windowed 2D native Bevy UI app needs: no audio, gamepad, 3D, glTF, or egui.
 bevy = { version = "0.18", default-features = false, features = [
     "std",
     "async_executor",
@@ -22,10 +22,18 @@ bevy = { version = "0.18", default-features = false, features = [
     "bevy_core_pipeline",
     "bevy_camera",
     "bevy_color",
+    "bevy_text",
+    "bevy_ui",
+    "bevy_ui_render",
+    "bevy_picking",
+    "ui_picking",
+    "bevy_input_focus",
+    "experimental_bevy_ui_widgets",
+    "default_font",
     "x11",
     "wayland",
 ] }
-bevy_egui = { version = "0.39", features = ["accesskit"] }
+accesskit = "0.21"
 serde_json = "1"
 # Native file dialogs: the platform's own panels on macOS and Windows, the desktop portal (D-Bus, no GTK) on Linux.
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"], optional = true }

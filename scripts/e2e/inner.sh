@@ -68,7 +68,7 @@ BEVY_UI_CONFIG_DIR="$OUT/cfg-h" BEVY_UI_DESKTOP=gnome "$EX/gallery" > "$OUT/gall
 sleep 11; shot "$OUT/hot-1.png"
 echo '{"format":1,"id":"t","extends":"dark","colors":{"accent":"#2fbf71"}}' > "$OUT/cfg-h/bevy-ui-gallery/themes/t.json"
 sleep 5; shot "$OUT/hot-2.png"; stop
-a=$(region_rgb "$OUT/hot-1.png" 60x20+110+205); b=$(region_rgb "$OUT/hot-2.png" 60x20+110+205)
+a=$(region_rgb "$OUT/hot-1.png" 60x20+58+276); b=$(region_rgb "$OUT/hot-2.png" 60x20+58+276)
 set -- $a; [ "$1" -gt "$2" ] && [ "$1" -gt "$3" ]; check "the user theme's coral accent is on the Primary button ($a)" $?
 set -- $b; [ "$2" -gt "$1" ] && [ "$2" -gt "$3" ]; check "after an edit the same button is green without a restart ($b)" $?
 
@@ -120,16 +120,16 @@ BEVY_UI_CONFIG_DIR="$OUT/cfg-n" BEVY_UI_DESKTOP=gnome "$EX/notes" > "$OUT/notes.
 sleep 11; shot "$OUT/notes-0.png"
 python3 -I "$ROOT/scripts/e2e/click.py" 90,75 >/dev/null; sleep 1; shot "$OUT/notes-1.png"
 # A click that lands before a freshly started window is ready is lost (seen on a loaded machine): once more if nothing changed.
-if [ "$(region_rgb "$OUT/notes-0.png" 300x28+0+163)" = "$(region_rgb "$OUT/notes-1.png" 300x28+0+163)" ]; then
+if [ "$(region_rgb "$OUT/notes-0.png" 240x36+15+208)" = "$(region_rgb "$OUT/notes-1.png" 240x36+15+208)" ]; then
   python3 -I "$ROOT/scripts/e2e/click.py" 90,75 >/dev/null; sleep 1; shot "$OUT/notes-1.png"
 fi
-# the third row of the list (y about 177) is only highlighted once the note exists
-before=$(region_rgb "$OUT/notes-0.png" 300x28+0+163); after=$(region_rgb "$OUT/notes-1.png" 300x28+0+163)
+# the third row of the list (y about 201..250) is only highlighted once the note exists
+before=$(region_rgb "$OUT/notes-0.png" 240x36+15+208); after=$(region_rgb "$OUT/notes-1.png" 240x36+15+208)
 [ "$before" != "$after" ]; check "New note adds a third row to the list" $?
 python3 -I "$ROOT/scripts/e2e/click.py" 210,75 714,395 >/dev/null; sleep 1; shot "$OUT/notes-2.png"
 toast=$(region_rgb "$OUT/notes-2.png" 200x40+900+660); plain=$(region_rgb "$OUT/notes-0.png" 200x40+900+660)
 [ "$toast" != "$plain" ]; check "Delete, confirm: the Undo toast appears" $?
-python3 -I "$ROOT/scripts/e2e/click.py" 948,677 >/dev/null; sleep 1; shot "$OUT/notes-3.png"
+python3 -I "$ROOT/scripts/e2e/click.py" 1015,680 >/dev/null; sleep 1; shot "$OUT/notes-3.png"
 gone=$(region_rgb "$OUT/notes-3.png" 200x40+900+660)
 [ "$gone" = "$plain" ]; check "Undo clears the toast" $?
 panics=$(panics_in "$OUT/notes.log"); stop
@@ -173,10 +173,10 @@ seg_before=$(region_rgb "$OUT/shell-2.png" 6x6+57+68)
 python3 -I "$ROOT/scripts/e2e/click.py" 59,68 >/dev/null; sleep 1; shot "$OUT/shell-3.png"
 seg_after=$(region_rgb "$OUT/shell-3.png" 6x6+57+68)
 [ "$seg_before" != "$seg_after" ]; check "macOS shell: clicking a switcher segment selects it" $?
-# Session tabs: clicking the second tab selects it (its title goes to the selected ink and an underline appears).
-tab_before=$(region_rgb "$OUT/shell-3.png" 150x3+500+82)
-python3 -I "$ROOT/scripts/e2e/click.py" 560,68 >/dev/null; sleep 1; shot "$OUT/shell-4.png"
-tab_after=$(region_rgb "$OUT/shell-4.png" 150x3+500+82)
+# Session tabs: clicking the second tab selects it (its raised macOS tab pill and selected title ink appear).
+tab_before=$(region_rgb "$OUT/shell-3.png" 120x20+620+60)
+python3 -I "$ROOT/scripts/e2e/click.py" 675,70 >/dev/null; sleep 1; shot "$OUT/shell-4.png"
+tab_after=$(region_rgb "$OUT/shell-4.png" 120x20+620+60)
 [ "$tab_before" != "$tab_after" ]; check "macOS shell: clicking a session tab selects it" $?
 stop
 check "macOS shell ran without a panic" "$panics"
@@ -188,11 +188,11 @@ BEVY_UI_CONFIG_DIR="$OUT/cfg-u" BEVY_UI_DESKTOP=macos "$EX/shell" > "$OUT/shell-
 sleep 11; shot "$OUT/shell-u0.png"
 light=$(region_rgb "$OUT/shell-u0.png" 6x6+16+19); ground=$(region_rgb "$OUT/shell-u0.png" 6x6+16+2)
 [ "$light" != "$ground" ]; check "unified toolbar: the close light is drawn inside it (light $light, ground $ground)" $?
-python3 -I "$ROOT/scripts/e2e/click.py" 450,22 450,22 >/dev/null; sleep 1
-python3 -I "$ROOT/scripts/e2e/drag.py" 450,22 500,60 >/dev/null; sleep 1; shot "$OUT/shell-u1.png"
+python3 -I "$ROOT/scripts/e2e/click.py" 322,22 322,22 >/dev/null; sleep 1
+python3 -I "$ROOT/scripts/e2e/drag.py" 322,22 372,60 >/dev/null; sleep 1; shot "$OUT/shell-u1.png"
 bar=$(region_rgb "$OUT/shell-u1.png" 90x20+400+12)
 kill -0 $PID 2>/dev/null; check "unified toolbar: a double click and a drag on its bare part leave it running" $?
-python3 -I "$ROOT/scripts/e2e/click.py" 19,22 >/dev/null; sleep 3
+python3 -I "$ROOT/scripts/e2e/click.py" 22,22 >/dev/null; sleep 3
 if kill -0 $PID 2>/dev/null; then fail "unified toolbar: the close light closes the window"; else ok "unified toolbar: the close light closes the window"; fi
 stop
 
@@ -202,12 +202,12 @@ rm -rf "$OUT/cfg-d"; mkdir -p "$OUT/cfg-d"
 BEVY_UI_CONFIG_DIR="$OUT/cfg-d" BEVY_UI_DESKTOP=macos "$EX/shell" > "$OUT/shell-d.log" 2>&1 & PID=$!
 sleep 11; python3 -I "$ROOT/scripts/e2e/mini_wm.py" > "$OUT/mini_wm.log" 2>&1 & WM=$!; sleep 2
 D="$OUT/cfg-d/shell/window.json"
-python3 -I "$ROOT/scripts/e2e/drag.py" 450,22 550,82 >/dev/null; wait_grep '"x": [1-9]' "$D"
+python3 -I "$ROOT/scripts/e2e/drag.py" 322,22 422,82 >/dev/null; wait_grep '"x": [1-9]' "$D"
 x=$(grep -o '"x": -\?[0-9]*' "$D" 2>/dev/null | grep -o '[-0-9]*$'); y=$(grep -o '"y": -\?[0-9]*' "$D" 2>/dev/null | grep -o '[-0-9]*$')
 [ -n "$x" ] && [ "$x" -ge 60 ] && [ "$x" -le 140 ] && [ -n "$y" ] && [ "$y" -ge 40 ] && [ "$y" -le 80 ]; check "unified toolbar: dragging its bare part moves the window by the drag (saved x=$x y=$y, wanted about 100,60)" $?
-python3 -I "$ROOT/scripts/e2e/dclick.py" 542,77 >/dev/null; sleep 5
+python3 -I "$ROOT/scripts/e2e/dclick.py" 422,82 >/dev/null; sleep 5
 wait_grep '"maximised": true' "$D"; check "unified toolbar: a double click maximises the window" $?
-python3 -I "$ROOT/scripts/e2e/dclick.py" 400,22 >/dev/null; sleep 4
+python3 -I "$ROOT/scripts/e2e/dclick.py" 322,22 >/dev/null; sleep 4
 wait_grep '"maximised": false' "$D"; check "unified toolbar: a second double click restores it" $?
 kill $WM 2>/dev/null; stop
 
@@ -215,9 +215,9 @@ kill $WM 2>/dev/null; stop
 rm -rf "$OUT/cfg-p"; mkdir -p "$OUT/cfg-p"
 SHELL_PALETTE=launch BEVY_UI_CONFIG_DIR="$OUT/cfg-p" BEVY_UI_DESKTOP=macos "$EX/shell" > "$OUT/shell-p.log" 2>&1 & PID=$!
 sleep 11; shot "$OUT/palette-0.png"; stop
-hi=$(region_rgb "$OUT/palette-0.png" 30x10+330+195)    # the highlighted row's left edge
+hi=$(region_rgb "$OUT/palette-0.png" 30x10+330+165)    # the highlighted row's left edge
 set -- $hi; [ "$3" -gt "$1" ] && [ "$3" -gt 150 ]; check "palette: the highlighted row is the accent blue ($hi)" $?
-row=$(region_rgb "$OUT/palette-0.png" 30x10+330+240)   # the next row, not highlighted
+row=$(region_rgb "$OUT/palette-0.png" 30x10+330+215)   # the next row, not highlighted
 [ "$row" != "$hi" ]; check "palette: only one row is highlighted" $?
 n=$(region_rgb "$OUT/palette-0.png" 30x10+330+390)     # below the four matches: the palette ends, so this is the page, not a row
 [ "$n" != "$row" ]; check "palette: the list is filtered to the matches" $?
@@ -226,7 +226,7 @@ n=$(region_rgb "$OUT/palette-0.png" 30x10+330+390)     # below the four matches:
 rm -rf "$OUT/cfg-r"; mkdir -p "$OUT/cfg-r/shell"
 BEVY_UI_CONFIG_DIR="$OUT/cfg-r" BEVY_UI_DESKTOP=macos "$EX/shell" > "$OUT/shell-r.log" 2>&1 & PID=$!
 sleep 11; shot "$OUT/resize-0.png"
-python3 -I "$ROOT/scripts/e2e/drag.py" 275,400 350,400 >/dev/null; sleep 1.5; shot "$OUT/resize-1.png"
+python3 -I "$ROOT/scripts/e2e/drag.py" 272,400 350,400 >/dev/null; sleep 1.5; shot "$OUT/resize-1.png"
 L="$OUT/cfg-r/shell/layout.json"
 w=$(grep -o '"width": [0-9.]*' "$L" 2>/dev/null | grep -o '[0-9.]*$' | head -1)
 [ -n "$w" ] && [ "${w%.*}" -ge 330 ] && [ "${w%.*}" -le 360 ]; check "dragging the sidebar edge to x=350 saves a width near 350 (saved: ${w:-none})" $?

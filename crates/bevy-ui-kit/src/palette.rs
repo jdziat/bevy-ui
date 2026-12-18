@@ -1,33 +1,41 @@
-//! A command palette: a centred floating card with a search field and a filtered list of actions, each with an icon, a title, a dim
-//! subtitle and a shortcut at the right. The highlighted row is the accent with white text (selection is the one place blue appears).
-//!
-//! Keys: Up and Down move through the matches, Enter chooses, Escape closes, typing filters. The caller owns the query and the
-//! highlighted row, so the palette can be driven and tested without a window.
+//! Command Palette (`Cmd/Ctrl+K`) with fuzzy substring filtering, keyboard highlight navigation,
+//! shortcut hints, and FocusTrap.
 
-use crate::egui::{self, Align2, Key, Pos2, Rect, Sense, Stroke, Vec2};
-use crate::icons::{self, Icon};
-use crate::pane::rgb;
-use bevy_ui_core::tokens::Tokens;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::KeyboardInput;
+use bevy::input_focus::{InputFocus, InputFocusVisible};
+use bevy::picking::hover::Hovered;
+use bevy::prelude::*;
+use bevy::ui::BorderRadius;
+use bevy::ui_widgets::{Activate, Button as CoreButton, ValueChange};
 
-pub const WIDTH: f32 = 520.0;
-pub const ROW_H: f32 = 44.0;
-pub const FIELD_H: f32 = 44.0;
-/// Rows shown before the list scrolls.
-pub const MAX_ROWS: usize = 6;
-pub const RADIUS: f32 = 14.0;
-pub const ROW_RADIUS: f32 = 8.0;
+use crate::a11y::{ax_button, ax_node};
+use crate::divider::UiDivider;
+use crate::field::{TextFieldSubmit, UiTextField};
+use crate::focus::{FocusTrap, FocusTrapEscape};
+use crate::icons::{EM_SMALL, Icon, icon_node};
+use crate::theme::{
+    FontRole, SurfaceKind, TextRole, TextSizeRole, TokenColor, UiTheme, rgb, surface_node,
+};
 
-/// One action in the palette.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Entry {
+pub const WIDTH: f32 = 540.0_f32;
+
+/// One command entry inside [`UiPalette`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaletteEntry {
     pub icon: Icon,
     pub title: String,
     pub subtitle: String,
     pub shortcut: String,
 }
 
-impl Entry {
-    pub fn new(icon: Icon, title: &str, subtitle: &str, shortcut: &str) -> Self {
+impl PaletteEntry {
+    pub fn new(
+        icon: Icon,
+        title: impl Into<String>,
+        subtitle: impl Into<String>,
+        shortcut: impl Into<String>,
+    ) -> Self {
         Self {
             icon,
             title: title.into(),
@@ -37,367 +45,394 @@ impl Entry {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
-    Open,
-    /// The index into the caller's entries of the one chosen.
-    Chosen(usize),
-    Closed,
-}
-
-/// The indices of `entries` that match `query` (case-insensitive, every word of the query in the title or the subtitle), in order.
-pub fn matches(entries: &[Entry], query: &str) -> Vec<usize> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+/// Filter `entries` by case-insensitive query tokens, returning original indices.
+pub fn filter_entries(entries: &[PaletteEntry], query: &str) -> Vec<usize> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return (0..entries.len()).collect();
+    }
+    let words: Vec<&str> = q.split_whitespace().collect();
     entries
         .iter()
         .enumerate()
         .filter(|(_, e)| {
-            let hay = format!("{} {}", e.title, e.subtitle).to_lowercase();
+            let hay = format!("{} {}", e.title, e.subtitle).to_ascii_lowercase();
             words.iter().all(|w| hay.contains(w))
         })
         .map(|(i, _)| i)
         .collect()
 }
 
-/// Where the highlight goes after `key`, among `count` matches: Up and Down move and stop at the ends; anything else leaves it.
-pub fn step(highlight: usize, count: usize, down: bool, up: bool) -> usize {
-    if count == 0 {
-        return 0;
-    }
-    let h = highlight.min(count - 1);
-    if down {
-        (h + 1).min(count - 1)
-    } else if up {
-        h.saturating_sub(1)
-    } else {
-        h
-    }
+/// Event emitted when a command is chosen from a [`UiPalette`].
+#[derive(EntityEvent, Clone, Copy, Debug)]
+pub struct PaletteChosen {
+    pub entity: Entity,
+    pub index: usize,
 }
 
-pub struct Palette<'a> {
-    pub id: &'a str,
-    pub placeholder: &'a str,
-    pub entries: &'a [Entry],
+/// Event emitted when a [`UiPalette`] is dismissed via Escape.
+#[derive(EntityEvent, Clone, Copy, Debug)]
+pub struct PaletteClosed {
+    pub entity: Entity,
 }
 
-impl<'a> Palette<'a> {
-    pub fn new(id: &'a str, entries: &'a [Entry]) -> Self {
+/// Live state on an open [`UiPalette`] overlay entity.
+#[derive(Component, Clone, Debug)]
+pub struct UiPaletteState {
+    pub entries: Vec<PaletteEntry>,
+    pub query: String,
+    pub filtered: Vec<usize>,
+    pub highlight: usize,
+    pub input_entity: Entity,
+    pub list_entity: Entity,
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+struct PaletteInput(Entity);
+
+#[derive(Component, Clone, Copy, Debug)]
+struct PaletteRow {
+    palette: Entity,
+    filtered_pos: usize,
+    entry_index: usize,
+}
+
+/// Command palette overlay builder.
+pub struct UiPalette {
+    pub entries: Vec<PaletteEntry>,
+    pub initial_query: String,
+}
+
+impl UiPalette {
+    pub fn new(entries: Vec<PaletteEntry>) -> Self {
         Self {
-            id,
-            placeholder: "Type a command",
             entries,
+            initial_query: String::new(),
         }
     }
 
-    /// Draw the palette for one frame. `query` and `highlight` live with the caller.
-    pub fn show(
+    pub fn query(mut self, query: impl Into<String>) -> Self {
+        self.initial_query = query.into();
+        self
+    }
+
+    pub fn spawn_overlay(
         self,
-        ctx: &egui::Context,
-        t: &Tokens,
-        query: &mut String,
-        highlight: &mut usize,
-    ) -> Outcome {
-        let found = matches(self.entries, query);
-        let (down, up, enter, escape) = ctx.input(|i| {
-            (
-                i.key_pressed(Key::ArrowDown),
-                i.key_pressed(Key::ArrowUp),
-                i.key_pressed(Key::Enter),
-                i.key_pressed(Key::Escape),
-            )
+        commands: &mut Commands,
+        focus: &mut InputFocus,
+        focus_visible: &mut InputFocusVisible,
+    ) -> Entity {
+        let prev = focus.0;
+        let filtered = filter_entries(&self.entries, &self.initial_query);
+        let mut input_entity = Entity::PLACEHOLDER;
+        let mut list_entity = Entity::PLACEHOLDER;
+
+        let mut root_cmd = commands.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(0.0_f32),
+                left: Val::Px(0.0_f32),
+                width: Val::Percent(100.0_f32),
+                height: Val::Percent(100.0_f32),
+                padding: UiRect::top(Val::Px(84.0_f32)),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::FlexStart,
+                ..default()
+            },
+            GlobalZIndex(350),
+            BackgroundColor(Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.42_f32)),
+            FocusTrap::modal(prev),
+            ax_node(accesskit::Role::Dialog, "Command Palette"),
+        ));
+        let palette = root_cmd.id();
+        let initial_query = self.initial_query.clone();
+
+        root_cmd.with_children(|scrim| {
+            scrim
+                .spawn(surface_node(
+                    SurfaceKind::Popover,
+                    Node {
+                        width: Val::Px(WIDTH),
+                        max_width: Val::Percent(92.0_f32),
+                        padding: UiRect::all(Val::Px(12.0_f32)),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(8.0_f32),
+                        border: UiRect::all(Val::Px(1.0_f32)),
+                        ..default()
+                    },
+                ))
+                .with_children(|panel| {
+                    input_entity = UiTextField::new("Search commands")
+                        .placeholder("Type a command...")
+                        .value(initial_query)
+                        .spawn_in(panel);
+                    panel
+                        .commands()
+                        .entity(input_entity)
+                        .insert(PaletteInput(palette));
+
+                    UiDivider::horizontal().spawn_in(panel);
+
+                    list_entity = panel
+                        .spawn(Node {
+                            width: Val::Percent(100.0_f32),
+                            max_height: Val::Px(320.0_f32),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(4.0_f32),
+                            overflow: Overflow::clip(),
+                            ..default()
+                        })
+                        .id();
+                });
         });
-        *highlight = step(*highlight, found.len(), down, up);
-        if escape {
-            return Outcome::Closed;
+
+        let state = UiPaletteState {
+            entries: self.entries,
+            query: self.initial_query,
+            filtered,
+            highlight: 0,
+            input_entity,
+            list_entity,
+        };
+        rebuild_palette_rows(commands, palette, &state);
+        commands.entity(palette).insert(state);
+
+        focus.set(input_entity);
+        focus_visible.0 = true;
+        palette
+    }
+}
+
+fn rebuild_palette_rows(commands: &mut Commands, palette: Entity, st: &UiPaletteState) {
+    commands
+        .entity(st.list_entity)
+        .despawn_related::<Children>();
+    commands.entity(st.list_entity).with_children(|list| {
+        if st.filtered.is_empty() {
+            list.spawn((
+                Node {
+                    padding: UiRect::all(Val::Px(12.0_f32)),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                children![(
+                    Text::new("No matching commands"),
+                    TextFont::default(),
+                    TextColor::WHITE,
+                    TextRole::muted(),
+                )],
+            ));
+            return;
         }
-        if enter {
-            if let Some(&i) = found.get(*highlight) {
-                return Outcome::Chosen(i);
-            }
-        }
-        let rows = found.len().clamp(1, MAX_ROWS);
-        let height = FIELD_H + 1.0 + rows as f32 * ROW_H + 12.0;
-        let screen = ctx.content_rect();
-        let pos = Pos2::new(
-            screen.center().x - WIDTH / 2.0,
-            screen.top() + (screen.height() * 0.18).min(160.0),
-        );
-        let mut out = Outcome::Open;
-        egui::Area::new(egui::Id::new((self.id, "palette")))
-            .order(egui::Order::Foreground)
-            .fixed_pos(pos)
-            .show(ctx, |ui| {
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(WIDTH, height), Sense::hover());
-                let p = ui.painter().clone();
-                let p = &p;
-                p.add(
-                    egui::epaint::Shadow {
-                        offset: [0, 12],
-                        blur: 32,
-                        spread: 0,
-                        color: egui::Color32::from_black_alpha(110),
-                    }
-                    .as_shape(rect, RADIUS),
-                );
-                p.rect_filled(rect, RADIUS, rgb(t.card));
-                p.rect_stroke(
-                    rect,
-                    RADIUS,
-                    Stroke::new(1.0, rgb(t.line)),
-                    egui::StrokeKind::Inside,
-                );
-                crate::glass::rim(p, rect, RADIUS, t);
-                // The search field.
-                let field = Rect::from_min_size(rect.min, Vec2::new(WIDTH, FIELD_H));
-                let mut child = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(field.shrink2(Vec2::new(16.0, 8.0)))
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                let edit = child.add(
-                    egui::TextEdit::singleline(query)
-                        .hint_text(self.placeholder)
-                        .frame(false)
-                        .desired_width(WIDTH - 32.0)
-                        .font(crate::theme::font_px(
-                            ui.ctx(),
-                            bevy_ui_core::tokens::type_scale::TITLE,
-                        )),
-                );
-                edit.request_focus();
-                p.hline(
-                    rect.x_range(),
-                    field.bottom(),
-                    Stroke::new(1.0, rgb(t.line)),
-                );
-                if found.is_empty() {
-                    p.text(
-                        Pos2::new(rect.center().x, field.bottom() + ROW_H / 2.0),
-                        Align2::CENTER_CENTER,
-                        "No matching command",
-                        egui::FontId::proportional(crate::theme::sizes(ui.ctx()).body),
-                        rgb(t.text_dim),
-                    );
-                    return;
-                }
-                // The visible window of matches keeps the highlight in view.
-                let first = highlight
-                    .saturating_sub(MAX_ROWS - 1)
-                    .min(found.len().saturating_sub(MAX_ROWS));
-                for (n, &i) in found.iter().enumerate().skip(first).take(MAX_ROWS) {
-                    let row = Rect::from_min_size(
-                        Pos2::new(
-                            rect.left() + 6.0,
-                            field.bottom() + 6.0 + (n - first) as f32 * ROW_H,
-                        ),
-                        Vec2::new(WIDTH - 12.0, ROW_H - 2.0),
-                    );
-                    let e = &self.entries[i];
-                    let resp = ui.interact(row, egui::Id::new((self.id, "row", i)), Sense::click());
-                    resp.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::WidgetType::Button,
-                            true,
-                            n == *highlight,
-                            e.title.as_str(),
-                        )
+        for (pos, &entry_index) in st.filtered.iter().enumerate() {
+            let entry = &st.entries[entry_index];
+            let hi = pos == st.highlight;
+            let fg = if hi {
+                TokenColor::OnAccent
+            } else {
+                TokenColor::Text
+            };
+            let sub_fg = if hi {
+                TokenColor::OnAccent
+            } else {
+                TokenColor::TextDim
+            };
+            list.spawn((
+                PaletteRow {
+                    palette,
+                    filtered_pos: pos,
+                    entry_index,
+                },
+                Node {
+                    width: Val::Percent(100.0_f32),
+                    min_height: Val::Px(38.0_f32),
+                    padding: UiRect::axes(Val::Px(10.0_f32), Val::Px(6.0_f32)),
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::SpaceBetween,
+                    column_gap: Val::Px(10.0_f32),
+                    border_radius: BorderRadius::all(Val::Px(7.0_f32)),
+                    ..default()
+                },
+                CoreButton,
+                Hovered::default(),
+                ax_button(&entry.title),
+                BackgroundColor::default(),
+            ))
+            .with_children(|row| {
+                row.spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(10.0_f32),
+                    ..default()
+                })
+                .with_children(|lhs| {
+                    lhs.spawn(icon_node(entry.icon, EM_SMALL, fg));
+                    lhs.spawn(Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(1.0_f32),
+                        ..default()
+                    })
+                    .with_children(|col| {
+                        col.spawn((
+                            Text::new(entry.title.clone()),
+                            TextFont::default(),
+                            TextColor::WHITE,
+                            TextRole {
+                                color: fg,
+                                size: TextSizeRole::Body,
+                                font: FontRole::Semibold,
+                            },
+                        ));
+                        if !entry.subtitle.is_empty() {
+                            col.spawn((
+                                Text::new(entry.subtitle.clone()),
+                                TextFont::default(),
+                                TextColor::WHITE,
+                                TextRole::caption().with_color(sub_fg),
+                            ));
+                        }
                     });
-                    if resp.hovered() && ui.input(|inp| inp.pointer.delta() != Vec2::ZERO) {
-                        *highlight = n;
-                    }
-                    let on = n == *highlight;
-                    if on {
-                        p.rect_filled(row, ROW_RADIUS, rgb(t.accent));
-                    }
-                    let (ink, dim) = if on {
-                        (rgb(t.on_accent), rgb(t.on_accent).gamma_multiply(0.8))
-                    } else {
-                        (rgb(t.text), rgb(t.text_dim))
-                    };
-                    icons::paint(
-                        p,
-                        e.icon,
-                        Pos2::new(row.left() + 20.0, row.center().y),
-                        icons::EM,
-                        ink,
-                    );
-                    p.text(
-                        Pos2::new(row.left() + 40.0, row.center().y - 8.0),
-                        Align2::LEFT_CENTER,
-                        &e.title,
-                        crate::theme::semibold_font(ui.ctx(), crate::theme::sizes(ui.ctx()).body),
-                        ink,
-                    );
-                    p.text(
-                        Pos2::new(row.left() + 40.0, row.center().y + 9.0),
-                        Align2::LEFT_CENTER,
-                        &e.subtitle,
-                        egui::FontId::proportional(crate::theme::sizes(ui.ctx()).caption),
-                        dim,
-                    );
-                    p.text(
-                        Pos2::new(row.right() - 14.0, row.center().y),
-                        Align2::RIGHT_CENTER,
-                        &e.shortcut,
-                        egui::FontId::proportional(crate::theme::sizes(ui.ctx()).caption),
-                        dim,
-                    );
-                    if resp.clicked() {
-                        out = Outcome::Chosen(i);
-                    }
+                });
+                if !entry.shortcut.is_empty() {
+                    row.spawn((
+                        Text::new(entry.shortcut.clone()),
+                        TextFont::default(),
+                        TextColor::WHITE,
+                        TextRole::caption().with_color(sub_fg),
+                    ));
                 }
             });
-        out
+        }
+    });
+}
+
+/// Plugin handling palette live filtering, arrow navigation, Enter selection, and Escape close.
+pub struct PalettePlugin;
+
+impl Plugin for PalettePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_observer(on_palette_query_change)
+            .add_observer(on_palette_submit)
+            .add_observer(on_palette_row_activate)
+            .add_observer(on_palette_escape)
+            .add_systems(Update, handle_palette_arrows)
+            .add_systems(PostUpdate, sync_palette_rows);
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bevy_ui_core::skin::Skin;
-    use bevy_ui_core::tokens::Theme;
-
-    fn entries() -> Vec<Entry> {
-        vec![
-            Entry::new(
-                Icon::Play,
-                "Launch Agent: Pi",
-                "New Pi in feature/roster",
-                "\u{2318}1",
-            ),
-            Entry::new(
-                Icon::Play,
-                "Launch Agent: Amp",
-                "New Amp in feature/roster",
-                "\u{2318}2",
-            ),
-            Entry::new(Icon::Gear, "Open Settings", "Preferences", "\u{2318},"),
-        ]
+fn on_palette_query_change(
+    change: On<ValueChange<String>>,
+    inputs: Query<&PaletteInput>,
+    mut palettes: Query<&mut UiPaletteState>,
+    mut commands: Commands,
+) {
+    let Ok(inp) = inputs.get(change.source) else {
+        return;
+    };
+    if let Ok(mut st) = palettes.get_mut(inp.0) {
+        st.query = change.value.clone();
+        st.filtered = filter_entries(&st.entries, &st.query);
+        st.highlight = 0;
+        rebuild_palette_rows(&mut commands, inp.0, &st);
     }
+}
 
-    #[test]
-    fn typing_filters_by_every_word_in_the_title_or_subtitle() {
-        let e = entries();
-        assert_eq!(matches(&e, ""), vec![0, 1, 2]);
-        assert_eq!(matches(&e, "launch"), vec![0, 1]);
-        assert_eq!(matches(&e, "LAUNCH amp"), vec![1]);
-        assert_eq!(matches(&e, "prefer"), vec![2], "the subtitle counts");
-        assert!(matches(&e, "zzz").is_empty());
+fn on_palette_submit(
+    submit: On<TextFieldSubmit>,
+    inputs: Query<&PaletteInput>,
+    palettes: Query<&UiPaletteState>,
+    mut commands: Commands,
+) {
+    let Ok(inp) = inputs.get(submit.entity) else {
+        return;
+    };
+    if let Ok(st) = palettes.get(inp.0)
+        && let Some(&idx) = st.filtered.get(st.highlight)
+    {
+        commands.trigger(PaletteChosen {
+            entity: inp.0,
+            index: idx,
+        });
     }
+}
 
-    #[test]
-    fn the_highlight_moves_and_stops_at_the_ends() {
-        assert_eq!(step(0, 3, true, false), 1);
-        assert_eq!(step(2, 3, true, false), 2);
-        assert_eq!(step(0, 3, false, true), 0);
-        assert_eq!(step(2, 3, false, true), 1);
-        assert_eq!(step(9, 3, false, false), 2, "held inside the matches");
-        assert_eq!(step(5, 0, true, false), 0);
+fn on_palette_row_activate(
+    activate: On<Activate>,
+    rows: Query<&PaletteRow>,
+    mut commands: Commands,
+) {
+    if let Ok(r) = rows.get(activate.entity) {
+        commands.trigger(PaletteChosen {
+            entity: r.palette,
+            index: r.entry_index,
+        });
     }
+}
 
-    fn frame(
-        ctx: &egui::Context,
-        t: &Tokens,
-        q: &mut String,
-        h: &mut usize,
-        keys: &[Key],
-    ) -> Outcome {
-        let mut out = Outcome::Open;
-        let events = keys
-            .iter()
-            .map(|k| egui::Event::Key {
-                key: *k,
-                physical_key: Some(*k),
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            })
-            .collect();
-        let _ = ctx.run(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
-                events,
-                ..Default::default()
-            },
-            |ctx| out = Palette::new("p", &entries_static()).show(ctx, t, q, h),
-        );
-        out
+fn on_palette_escape(
+    esc: On<FocusTrapEscape>,
+    palettes: Query<(), With<UiPaletteState>>,
+    mut commands: Commands,
+) {
+    if palettes.contains(esc.entity) {
+        commands.trigger(PaletteClosed { entity: esc.entity });
     }
+}
 
-    fn entries_static() -> Vec<Entry> {
-        entries()
+fn handle_palette_arrows(
+    mut keys: MessageReader<KeyboardInput>,
+    mut palettes: Query<(Entity, &mut UiPaletteState)>,
+    mut commands: Commands,
+) {
+    let pressed: Vec<KeyCode> = keys
+        .read()
+        .filter(|e| e.state == ButtonState::Pressed)
+        .map(|e| e.key_code)
+        .collect();
+    if pressed.is_empty() {
+        return;
     }
-
-    #[test]
-    fn keys_choose_move_and_close() {
-        let ctx = egui::Context::default();
-        let t = Tokens::for_look(Theme::Dark, false, Skin::MacOs);
-        crate::theme::install_look_fonts(&ctx, Skin::MacOs, false);
-        crate::theme::apply(&ctx, &t, &Skin::MacOs.metrics(), 1.0, true);
-        let _ = ctx.run(egui::RawInput::default(), |_| {});
-        let (mut q, mut h) = (String::new(), 0usize);
-        assert_eq!(frame(&ctx, &t, &mut q, &mut h, &[]), Outcome::Open);
-        assert_eq!(
-            frame(&ctx, &t, &mut q, &mut h, &[Key::ArrowDown]),
-            Outcome::Open
-        );
-        assert_eq!(h, 1);
-        assert_eq!(
-            frame(&ctx, &t, &mut q, &mut h, &[Key::Enter]),
-            Outcome::Chosen(1)
-        );
-        assert_eq!(
-            frame(&ctx, &t, &mut q, &mut h, &[Key::Escape]),
-            Outcome::Closed
-        );
-        // With a filter that leaves one match, Enter chooses that one whatever the highlight was.
-        q = "settings".into();
-        h = 0;
-        assert_eq!(
-            frame(&ctx, &t, &mut q, &mut h, &[Key::Enter]),
-            Outcome::Chosen(2)
-        );
-        // Nothing matches: Enter does nothing.
-        q = "zzz".into();
-        assert_eq!(
-            frame(&ctx, &t, &mut q, &mut h, &[Key::Enter]),
-            Outcome::Open
-        );
-    }
-
-    #[test]
-    fn every_match_is_named_for_a_screen_reader() {
-        let ctx = egui::Context::default();
-        let t = Tokens::for_look(Theme::Dark, false, Skin::MacOs);
-        crate::theme::install_look_fonts(&ctx, Skin::MacOs, false);
-        crate::theme::apply(&ctx, &t, &Skin::MacOs.metrics(), 1.0, true);
-        let _ = ctx.run(egui::RawInput::default(), |_| {});
-        ctx.enable_accesskit();
-        let (mut q, mut h) = (String::new(), 0usize);
-        let out = ctx.run(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
-                ..Default::default()
-            },
-            |ctx| {
-                Palette::new("p", &entries_static()).show(ctx, &t, &mut q, &mut h);
-            },
-        );
-        let names: Vec<String> = out
-            .platform_output
-            .accesskit_update
-            .map(|u| {
-                u.nodes
-                    .iter()
-                    .filter_map(|(_, n)| n.label().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
-        for want in ["Launch Agent: Pi", "Launch Agent: Amp", "Open Settings"] {
-            assert!(
-                names.iter().any(|n| n == want),
-                "{want} named; have {names:?}"
-            );
+    for (entity, mut st) in &mut palettes {
+        if st.filtered.is_empty() {
+            continue;
         }
+        let mut moved = false;
+        for key in &pressed {
+            match key {
+                KeyCode::ArrowDown => {
+                    st.highlight = (st.highlight + 1) % st.filtered.len();
+                    moved = true;
+                }
+                KeyCode::ArrowUp => {
+                    st.highlight = (st.highlight + st.filtered.len() - 1) % st.filtered.len();
+                    moved = true;
+                }
+                _ => {}
+            }
+        }
+        if moved {
+            rebuild_palette_rows(&mut commands, entity, &st);
+        }
+    }
+}
+
+fn sync_palette_rows(
+    theme: Res<UiTheme>,
+    palettes: Query<&UiPaletteState>,
+    mut rows: Query<(&PaletteRow, &Hovered, &mut BackgroundColor)>,
+) {
+    let t = theme.tokens();
+    for (row, hovered, mut bg) in &mut rows {
+        let hi = palettes
+            .get(row.palette)
+            .is_ok_and(|s| s.highlight == row.filtered_pos);
+        bg.0 = if hi {
+            rgb(t.accent)
+        } else if hovered.get() {
+            rgb(t.hover)
+        } else {
+            Color::NONE
+        };
     }
 }
