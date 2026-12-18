@@ -208,6 +208,12 @@ pub fn window_plugin(title: &str) -> WindowPlugin {
 /// `window_plugin` for a chosen [`ChromeMode`].
 pub fn window_plugin_for(title: &str, chrome: ChromeMode) -> WindowPlugin {
     let mode = chrome.resolve();
+    let frameless = matches!(mode, ChromeMode::Custom | ChromeMode::Unified);
+    // On macOS, borderless NSWindows (`decorations: false`) lose rounded corners, shadow, and drop
+    // `mouseUp` events. Keeping a titled window with a transparent full-size titlebar and hidden
+    // OS buttons/title gives reliable input delivery while drawing zero native chrome so our
+    // portable ECS window controls render identically across Linux, Windows, and macOS.
+    let macos_titled_frameless = cfg!(target_os = "macos") && frameless;
     WindowPlugin {
         primary_window: Some(Window {
             title: title.to_string(),
@@ -215,9 +221,12 @@ pub fn window_plugin_for(title: &str, chrome: ChromeMode) -> WindowPlugin {
                 window_state::DEFAULT_SIZE.0 as u32,
                 window_state::DEFAULT_SIZE.1 as u32,
             ),
-            decorations: !matches!(mode, ChromeMode::Custom | ChromeMode::Unified),
+            decorations: macos_titled_frameless || !frameless,
             transparent: false,
-            titlebar_show_title: false,
+            fullsize_content_view: macos_titled_frameless,
+            titlebar_transparent: macos_titled_frameless,
+            titlebar_show_title: !macos_titled_frameless && mode == ChromeMode::Native,
+            titlebar_show_buttons: !macos_titled_frameless,
             resize_constraints: bevy::window::WindowResizeConstraints {
                 min_width: 360.0_f32,
                 min_height: 240.0_f32,
@@ -785,9 +794,14 @@ mod tests {
     fn unified_is_portable_frameless_across_all_operating_systems() {
         let plugin = window_plugin_for("Shell", ChromeMode::Unified);
         let w = plugin.primary_window.expect("primary window");
-        assert!(!w.decorations);
+        assert_eq!(w.decorations, cfg!(target_os = "macos"));
+        assert_eq!(w.fullsize_content_view, cfg!(target_os = "macos"));
+        assert_eq!(w.titlebar_transparent, cfg!(target_os = "macos"));
+        assert_eq!(w.titlebar_show_buttons, !cfg!(target_os = "macos"));
         assert!(!w.titlebar_show_title);
         let native = window_plugin_for("Shell", ChromeMode::Native);
-        assert!(native.primary_window.expect("native window").decorations);
+        let nw = native.primary_window.expect("native window");
+        assert!(nw.decorations);
+        assert!(nw.titlebar_show_buttons);
     }
 }
