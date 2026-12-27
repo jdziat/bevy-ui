@@ -1,6 +1,7 @@
 //! Selectable List, Tree, and sortable Table widgets for native Bevy 0.18 UI.
 
 use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::BorderRadius;
@@ -365,6 +366,7 @@ impl Plugin for ListPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_row_activate)
             .add_observer(on_list_key)
+            .add_observer(on_row_press_focus)
             .add_systems(PostUpdate, sync_row_tab_stops)
             .add_systems(
                 PostUpdate,
@@ -429,6 +431,24 @@ fn sync_row_tab_stops(
 /// Lists, tree rows and table body rows take arrow-key navigation; the table header does not.
 fn is_navigable_row(geometry: &ListGeometry) -> bool {
     !matches!(geometry, ListGeometry::TableHeader)
+}
+
+/// A press on a list, tree or table row focuses that row. An unselected row has no Tab stop, so
+/// without this the press would bubble to the window and clear focus.
+fn on_row_press_focus(
+    mut acquire: On<bevy::input_focus::AcquireFocus>,
+    rows: Query<Has<bevy::ui::InteractionDisabled>, With<SelectableRow>>,
+    mut focus: ResMut<InputFocus>,
+    mut focus_visible: ResMut<InputFocusVisible>,
+) {
+    let Ok(disabled) = rows.get(acquire.focused_entity) else {
+        return;
+    };
+    acquire.propagate(false);
+    if !disabled {
+        focus.set(acquire.focused_entity);
+        focus_visible.0 = false;
+    }
 }
 
 fn on_list_key(

@@ -2222,6 +2222,36 @@ fn clicking_dialog_body_keeps_focus_inside_the_dialog() {
 }
 
 #[test]
+fn clicking_an_unselected_row_keeps_focus_on_it() {
+    let mut app = TestUiApp::with_primary_window();
+    app.spawn_ui(|p| {
+        UiList::new(
+            "Repos",
+            vec![
+                ("Alpha".to_string(), None),
+                ("Beta".to_string(), None),
+                ("Gamma".to_string(), None),
+            ],
+            Some(0),
+        )
+        .spawn_in(p);
+    });
+    app.tick_n(3);
+
+    let beta = app
+        .find_a11y(Role::ListBoxOption, "Beta")
+        .expect("Beta row");
+    app.press_entity(beta);
+    app.tick_n(2);
+
+    assert_eq!(
+        app.world().resource::<InputFocus>().0,
+        Some(beta),
+        "a press on an unselected row focuses that row, instead of clearing focus to the window"
+    );
+}
+
+#[test]
 fn tree_arrows_move_focus_between_rows() {
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};
