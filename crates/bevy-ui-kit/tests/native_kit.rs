@@ -1492,3 +1492,144 @@ fn primary_and_destructive_buttons_meet_wcag_aa_across_all_skins() {
         }
     }
 }
+
+#[test]
+fn tab_strip_arrow_keys_move_focus_and_select_the_tab() {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    use bevy_ui_kit::tabs::{TabItem, UiTabStrip, UiTabStripState};
+
+    let mut app = TestUiApp::new();
+    let strip = app.spawn_ui(|p| {
+        UiTabStrip::new(
+            "Sessions",
+            vec![
+                TabItem::new(1, "One"),
+                TabItem::new(2, "Two"),
+                TabItem::new(3, "Three"),
+            ],
+            Some(2),
+        )
+        .spawn_in(p)
+    });
+    app.tick();
+    let two = app
+        .find_a11y(accesskit::Role::Tab, "Two")
+        .expect("tab Two is a named Tab node");
+    let one = app.find_a11y(accesskit::Role::Tab, "One").expect("tab One");
+    let three = app
+        .find_a11y(accesskit::Role::Tab, "Three")
+        .expect("tab Three");
+    app.focus(two);
+
+    let press = |app: &mut TestUiApp, code: KeyCode, key: Key| {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: code,
+            logical_key: key,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.tick_n(2);
+    };
+    let focused = |app: &TestUiApp| app.world().resource::<InputFocus>().0;
+    let active = |app: &TestUiApp| app.world().get::<UiTabStripState>(strip).unwrap().active;
+
+    press(&mut app, KeyCode::ArrowRight, Key::ArrowRight);
+    assert_eq!(focused(&app), Some(three), "Right moves to the next tab");
+    assert_eq!(
+        active(&app),
+        Some(3),
+        "arrowing selects the tab it lands on"
+    );
+
+    press(&mut app, KeyCode::ArrowRight, Key::ArrowRight);
+    assert_eq!(focused(&app), Some(three), "Right stops at the last tab");
+
+    press(&mut app, KeyCode::Home, Key::Home);
+    assert_eq!(focused(&app), Some(one), "Home jumps to the first tab");
+    assert_eq!(active(&app), Some(1));
+
+    press(&mut app, KeyCode::ArrowLeft, Key::ArrowLeft);
+    assert_eq!(focused(&app), Some(one), "Left stops at the first tab");
+
+    press(&mut app, KeyCode::End, Key::End);
+    assert_eq!(focused(&app), Some(three), "End jumps to the last tab");
+    assert_eq!(active(&app), Some(3));
+}
+
+#[test]
+fn menu_arrow_keys_move_between_enabled_rows_and_skip_disabled_ones() {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+
+    let mut app = TestUiApp::new();
+    {
+        let mut cmds = app.world_mut().commands();
+        UiMenu::new(
+            "Actions",
+            Vec2::new(40.0, 40.0),
+            vec![
+                MenuItem::action("a", "Alpha"),
+                MenuItem::action("b", "Beta").with_disabled(true),
+                MenuItem::action("c", "Gamma"),
+            ],
+        )
+        .spawn_overlay(&mut cmds, None);
+    }
+    app.world_mut().flush();
+    app.tick_n(2);
+
+    let alpha = app.find_a11y(Role::Button, "Alpha").expect("Alpha row");
+    let gamma = app.find_a11y(Role::Button, "Gamma").expect("Gamma row");
+    app.focus(alpha);
+
+    let press = |app: &mut TestUiApp, code: KeyCode, key: Key| {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: code,
+            logical_key: key,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.tick_n(2);
+    };
+    let focused = |app: &TestUiApp| app.world().resource::<InputFocus>().0;
+
+    press(&mut app, KeyCode::ArrowDown, Key::ArrowDown);
+    assert_eq!(
+        focused(&app),
+        Some(gamma),
+        "Down skips the disabled Beta row"
+    );
+
+    press(&mut app, KeyCode::ArrowDown, Key::ArrowDown);
+    assert_eq!(
+        focused(&app),
+        Some(gamma),
+        "Down stops at the last enabled row"
+    );
+
+    press(&mut app, KeyCode::Home, Key::Home);
+    assert_eq!(
+        focused(&app),
+        Some(alpha),
+        "Home jumps to the first enabled row"
+    );
+
+    press(&mut app, KeyCode::ArrowUp, Key::ArrowUp);
+    assert_eq!(
+        focused(&app),
+        Some(alpha),
+        "Up stops at the first row (no wrap)"
+    );
+
+    press(&mut app, KeyCode::End, Key::End);
+    assert_eq!(
+        focused(&app),
+        Some(gamma),
+        "End jumps to the last enabled row"
+    );
+}

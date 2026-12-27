@@ -1,6 +1,9 @@
 //! Floating popup Menu / context menu with icons, keyboard shortcuts, checkmarks, dividers, and disabled items.
 
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{KeyCode, KeyboardInput};
 use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::{BorderRadius, InteractionDisabled};
@@ -84,6 +87,8 @@ pub struct MenuClosed {
 struct MenuRowBinding {
     menu: Entity,
     id: String,
+    /// Position in the menu, so Up and Down find the next enabled row.
+    index: usize,
 }
 
 #[derive(Component, Clone, Copy, Debug)]
@@ -135,7 +140,7 @@ impl UiMenu {
         ));
         let menu = root_cmd.id();
         root_cmd.with_children(|p| {
-            for item in self.items {
+            for (index, item) in self.items.into_iter().enumerate() {
                 match item {
                     MenuItem::Separator => {
                         p.spawn(Node {
@@ -173,7 +178,7 @@ impl UiMenu {
                             FocusRing::inset(),
                             ax_button(&label),
                             BackgroundColor::default(),
-                            MenuRowBinding { menu, id },
+                            MenuRowBinding { menu, id, index },
                         ));
                         if disabled {
                             row.insert(InteractionDisabled);
@@ -262,6 +267,7 @@ impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_menu_row_activate)
             .add_observer(on_menu_escape)
+            .add_systems(Update, handle_menu_arrows)
             .add_systems(
                 PostUpdate,
                 sync_menu_rows
@@ -281,6 +287,55 @@ fn on_menu_row_activate(
             entity: r.menu,
             id: r.id.clone(),
         });
+    }
+}
+
+/// Up and Down move focus between the enabled rows of the open menu, stopping at the ends, and skip disabled items.
+/// Home and End jump to the first and last enabled row. The menu does not wrap, as an AppKit NSMenu does not.
+fn handle_menu_arrows(
+    mut keys: MessageReader<KeyboardInput>,
+    mut focus: ResMut<InputFocus>,
+    mut focus_visible: ResMut<InputFocusVisible>,
+    rows: Query<(Entity, &MenuRowBinding, Has<InteractionDisabled>)>,
+) {
+    let pressed: Vec<KeyCode> = keys
+        .read()
+        .filter(|e| e.state == ButtonState::Pressed)
+        .map(|e| e.key_code)
+        .collect();
+    if pressed.is_empty() {
+        return;
+    }
+    let Some(current) = focus.0 else {
+        return;
+    };
+    let Ok((_, here, _)) = rows.get(current) else {
+        return;
+    };
+    let menu = here.menu;
+    let mut enabled: Vec<(usize, Entity)> = rows
+        .iter()
+        .filter(|(_, b, disabled)| b.menu == menu && !disabled)
+        .map(|(e, b, _)| (b.index, e))
+        .collect();
+    enabled.sort_unstable_by_key(|(i, _)| *i);
+    let Some(mut pos) = enabled.iter().position(|(_, e)| *e == current) else {
+        return;
+    };
+    let last = enabled.len().saturating_sub(1);
+    for key in pressed {
+        pos = match key {
+            KeyCode::ArrowUp => pos.saturating_sub(1),
+            KeyCode::ArrowDown => (pos + 1).min(last),
+            KeyCode::Home => 0,
+            KeyCode::End => last,
+            _ => pos,
+        };
+    }
+    let target = enabled[pos].1;
+    if target != current {
+        focus.set(target);
+        focus_visible.0 = true;
     }
 }
 

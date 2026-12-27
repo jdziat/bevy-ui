@@ -4,7 +4,10 @@
 //! - **Windows 11**: TabView top-rounded attached card tab and no underline
 //! - **KDE Plasma 6**: Breeze tab with 3 px accent underline sitting on the bar border
 
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{KeyCode, KeyboardInput};
 use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::{BorderRadius, BoxShadow, ShadowStyle};
@@ -79,6 +82,8 @@ pub struct TabAddRequested {
 struct TabButton {
     strip: Entity,
     id: u64,
+    /// Position in the strip, so arrow keys can find the neighbour.
+    index: usize,
 }
 
 #[derive(Component, Clone, Copy, Debug)]
@@ -157,7 +162,7 @@ impl UiTabStrip {
                 ..default()
             })
             .with_children(|row| {
-                for item in items {
+                for (index, item) in items.into_iter().enumerate() {
                     let is_active = active == Some(item.id);
                     let tab_id = item.id;
                     let mut ax = accesskit::Node::new(accesskit::Role::Tab);
@@ -166,7 +171,11 @@ impl UiTabStrip {
                     ax.add_action(accesskit::Action::Click);
 
                     row.spawn((
-                        TabButton { strip, id: tab_id },
+                        TabButton {
+                            strip,
+                            id: tab_id,
+                            index,
+                        },
                         Node {
                             min_height: Val::Px(32.0_f32),
                             padding: UiRect::axes(Val::Px(10.0_f32), Val::Px(0.0_f32)),
@@ -300,6 +309,7 @@ impl Plugin for TabsPlugin {
         app.add_observer(on_tab_activate)
             .add_observer(on_tab_close_activate)
             .add_observer(on_tab_add_activate)
+            .add_systems(Update, handle_tab_arrows)
             .add_systems(
                 PostUpdate,
                 sync_tabs
@@ -324,6 +334,53 @@ fn on_tab_activate(
             source: tab.strip,
             value: tab.id,
         });
+    }
+}
+
+/// Arrow keys move focus along a tab strip and select the tab they land on (AppKit tab view and segmented control).
+/// Left and right step one tab and stop at the ends; Home and End jump to the first and last tab.
+fn handle_tab_arrows(
+    mut keys: MessageReader<KeyboardInput>,
+    mut focus: ResMut<InputFocus>,
+    mut focus_visible: ResMut<InputFocusVisible>,
+    tabs: Query<(Entity, &TabButton)>,
+    mut commands: Commands,
+) {
+    let pressed: Vec<KeyCode> = keys
+        .read()
+        .filter(|e| e.state == ButtonState::Pressed)
+        .map(|e| e.key_code)
+        .collect();
+    let Some(current) = focus.0 else {
+        return;
+    };
+    let Ok((_, here)) = tabs.get(current) else {
+        return;
+    };
+    let mut strip_tabs: Vec<(usize, Entity)> = tabs
+        .iter()
+        .filter(|(_, t)| t.strip == here.strip)
+        .map(|(e, t)| (t.index, e))
+        .collect();
+    strip_tabs.sort_unstable_by_key(|(i, _)| *i);
+    let Some(mut pos) = strip_tabs.iter().position(|(_, e)| *e == current) else {
+        return;
+    };
+    let last = strip_tabs.len().saturating_sub(1);
+    for key in pressed {
+        pos = match key {
+            KeyCode::ArrowLeft => pos.saturating_sub(1),
+            KeyCode::ArrowRight => (pos + 1).min(last),
+            KeyCode::Home => 0,
+            KeyCode::End => last,
+            _ => pos,
+        };
+    }
+    let target = strip_tabs[pos].1;
+    if target != current {
+        focus.set(target);
+        focus_visible.0 = true;
+        commands.trigger(Activate { entity: target });
     }
 }
 
