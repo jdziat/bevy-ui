@@ -118,15 +118,15 @@ x=${geo#*x*+}; x=${x%%+*}
 rm -rf "$OUT/cfg-n"; mkdir -p "$OUT/cfg-n"
 BEVY_UI_CONFIG_DIR="$OUT/cfg-n" BEVY_UI_DESKTOP=gnome "$EX/notes" > "$OUT/notes.log" 2>&1 & PID=$!
 sleep 11; shot "$OUT/notes-0.png"
-python3 -I "$ROOT/scripts/e2e/click.py" 90,75 >/dev/null; sleep 1; shot "$OUT/notes-1.png"
+python3 -I "$ROOT/scripts/e2e/click.py" 27,26 >/dev/null; sleep 1; shot "$OUT/notes-1.png"
 # A click that lands before a freshly started window is ready is lost (seen on a loaded machine): once more if nothing changed.
 if [ "$(region_rgb "$OUT/notes-0.png" 240x36+15+208)" = "$(region_rgb "$OUT/notes-1.png" 240x36+15+208)" ]; then
-  python3 -I "$ROOT/scripts/e2e/click.py" 90,75 >/dev/null; sleep 1; shot "$OUT/notes-1.png"
+  python3 -I "$ROOT/scripts/e2e/click.py" 27,26 >/dev/null; sleep 1; shot "$OUT/notes-1.png"
 fi
 # the third row of the list (y about 201..250) is only highlighted once the note exists
 before=$(region_rgb "$OUT/notes-0.png" 240x36+15+208); after=$(region_rgb "$OUT/notes-1.png" 240x36+15+208)
 [ "$before" != "$after" ]; check "New note adds a third row to the list" $?
-python3 -I "$ROOT/scripts/e2e/click.py" 210,75 714,395 >/dev/null; sleep 1; shot "$OUT/notes-2.png"
+python3 -I "$ROOT/scripts/e2e/click.py" 919,26 714,395 >/dev/null; sleep 1; shot "$OUT/notes-2.png"
 toast=$(region_rgb "$OUT/notes-2.png" 200x40+900+660); plain=$(region_rgb "$OUT/notes-0.png" 200x40+900+660)
 [ "$toast" != "$plain" ]; check "Delete, confirm: the Undo toast appears" $?
 python3 -I "$ROOT/scripts/e2e/click.py" 1015,680 >/dev/null; sleep 1; shot "$OUT/notes-3.png"
