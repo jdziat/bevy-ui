@@ -4,16 +4,17 @@
 
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, ValueChange};
-use bevy_ui_app::kit::button::UiButton;
+use bevy::ui_widgets::ValueChange;
 use bevy_ui_app::kit::dialog::{DialogResolved, DialogTone, UiDialog};
-use bevy_ui_app::kit::divider::UiDivider;
 use bevy_ui_app::kit::field::{UiTextField, UiTextFieldState};
 use bevy_ui_app::kit::icons::Icon;
 use bevy_ui_app::kit::list::UiList;
 use bevy_ui_app::kit::theme::{SurfaceKind, TextRole, surface_node};
 use bevy_ui_app::kit::toast::{ToastActionTriggered, ToastQueue, ToastTone};
-use bevy_ui_app::{BevyUiPlugin, BevyUiStartup, UiShell};
+use bevy_ui_app::kit::toolbar::{ToolbarItem, ToolbarPressed, UiToolbar};
+use bevy_ui_app::{
+    BevyUiPlugin, BevyUiStartup, ChromeMode, CurrentLook, UiShell, WindowChrome, chrome,
+};
 
 #[derive(Clone, Debug)]
 struct Note {
@@ -61,15 +62,27 @@ impl Default for NotesState {
 
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins.set(bevy_ui_app::window_plugin("Notes")))
-        .add_plugins(BevyUiPlugin::new("notes").title(Some("Notes")))
+        .add_plugins(
+            DefaultPlugins.set(bevy_ui_app::window_plugin_for("Notes", ChromeMode::Unified)),
+        )
+        .add_plugins(
+            BevyUiPlugin::new("notes")
+                .title(Some("Notes"))
+                .chrome(ChromeMode::Unified),
+        )
         .init_resource::<NotesState>()
         .add_systems(Startup, setup.after(BevyUiStartup))
         .add_systems(Update, (handle_undo_toast, poll_open_dialog))
         .run();
 }
 
-fn setup(mut commands: Commands, shell: Res<UiShell>, mut state: ResMut<NotesState>) {
+fn setup(
+    mut commands: Commands,
+    shell: Res<UiShell>,
+    current: Res<CurrentLook>,
+    window: Res<WindowChrome>,
+    mut state: ResMut<NotesState>,
+) {
     let mut list_host = Entity::PLACEHOLDER;
     let mut title_field = Entity::PLACEHOLDER;
     let mut body_field = Entity::PLACEHOLDER;
@@ -78,30 +91,25 @@ fn setup(mut commands: Commands, shell: Res<UiShell>, mut state: ResMut<NotesSta
 
     commands.entity(shell.content).with_children(|root| {
         // Action bar
-        root.spawn(Node {
-            width: Val::Percent(100.0_f32),
-            padding: UiRect::axes(Val::Px(14.0_f32), Val::Px(10.0_f32)),
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::Center,
-            column_gap: Val::Px(8.0_f32),
-            ..default()
-        })
-        .with_children(|bar| {
-            let new_btn = UiButton::primary("New note").icon(Icon::Plus).spawn_in(bar);
-            bar.commands().entity(new_btn).observe(on_new_note);
-
-            let del_btn = UiButton::destructive("Delete")
-                .icon(Icon::Trash)
-                .spawn_in(bar);
-            bar.commands().entity(del_btn).observe(on_request_delete);
-
-            let open_btn = UiButton::secondary("Open")
-                .icon(Icon::FolderPlus)
-                .spawn_in(bar);
-            bar.commands().entity(open_btn).observe(on_open_file);
-        });
-
-        UiDivider::horizontal().spawn_in(root);
+        let toolbar = chrome::spawn_toolbar(
+            root,
+            window.mode,
+            &current.look.metrics,
+            current.look.text_scale,
+            window.maximised,
+            UiToolbar::new()
+                .title("Notes", None)
+                .leading(vec![ToolbarItem::icon(Icon::Plus, "New note")])
+                .trailing(vec![
+                    ToolbarItem::icon(Icon::Trash, "Delete"),
+                    ToolbarItem::icon(Icon::FolderPlus, "Open"),
+                ]),
+        );
+        root.commands()
+            .entity(toolbar)
+            .observe(on_new_note)
+            .observe(on_request_delete)
+            .observe(on_open_file);
 
         // Two-column workspace
         root.spawn(Node {
@@ -216,11 +224,14 @@ fn rebuild_note_list(commands: &mut Commands, state: &NotesState) {
 }
 
 fn on_new_note(
-    _: On<Activate>,
+    event: On<ToolbarPressed>,
     mut commands: Commands,
     mut state: ResMut<NotesState>,
     mut fields: Query<&mut UiTextFieldState>,
 ) {
+    if event.name != "New note" {
+        return;
+    }
     let n = state.notes.len() + 1;
     state.notes.push(Note {
         title: format!("Untitled {n}"),
@@ -240,11 +251,14 @@ fn on_new_note(
 }
 
 fn on_request_delete(
-    _: On<Activate>,
+    event: On<ToolbarPressed>,
     mut commands: Commands,
     state: Res<NotesState>,
     focus: Res<InputFocus>,
 ) {
+    if event.name != "Delete" {
+        return;
+    }
     if state.notes.is_empty() {
         return;
     }
@@ -323,7 +337,10 @@ fn handle_undo_toast(
     }
 }
 
-fn on_open_file(_: On<Activate>, mut _state: ResMut<NotesState>) {
+fn on_open_file(event: On<ToolbarPressed>, mut _state: ResMut<NotesState>) {
+    if event.name != "Open" {
+        return;
+    }
     #[cfg(feature = "dialogs")]
     {
         _state.pending_open = Some(

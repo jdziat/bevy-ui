@@ -1,7 +1,7 @@
 //! A Prowl-style native Bevy 0.18 workspace window: Unified toolbar, collapsible/resizable floating
 //! sidebar (with O(log N) virtualized scrolling for 100,000+ rows via `SHELL_ROWS`), session tab
 //! strip, live List / Canvas / Shelf views (`UiStatusStrip`, diff preview, 2x2 card canvas, and
-//! inline workspace settings), Cmd/Ctrl+K command palette, and `?` / Cmd+/ keyboard shortcuts sheet.
+//! workspace notifications), Cmd/Ctrl+K command palette, and `?` / Cmd+/ keyboard shortcuts sheet.
 //!
 //! `cargo run -p bevy-ui-app --example shell`
 
@@ -11,9 +11,7 @@ use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, ValueChange};
 use bevy_ui_app::core::keys::command_keys;
-use bevy_ui_app::core::skin::{Skin, SkinChoice};
 use bevy_ui_app::core::status::Activity;
-use bevy_ui_app::core::tokens::{Theme, ThemeChoice};
 use bevy_ui_app::kit::card::{UiCard, UiCardState};
 use bevy_ui_app::kit::controls::{ClusterItem, ClusterPressed, UiClusterBar};
 use bevy_ui_app::kit::diff::{DiffOptions, parse_unified, spawn_diff};
@@ -21,6 +19,7 @@ use bevy_ui_app::kit::field::UiTextField;
 use bevy_ui_app::kit::icons::Icon;
 use bevy_ui_app::kit::keysheet::{KeySheetClosed, UiKeySheet};
 use bevy_ui_app::kit::palette::{PaletteChosen, PaletteClosed, PaletteEntry, UiPalette};
+use bevy_ui_app::kit::popover::UiPopover;
 use bevy_ui_app::kit::scroll::UiScrollArea;
 use bevy_ui_app::kit::settings::{UiSettingsGroup, UiSettingsRow};
 use bevy_ui_app::kit::sidebar::{
@@ -31,11 +30,11 @@ use bevy_ui_app::kit::tabs::{TabItem, UiTabStrip};
 use bevy_ui_app::kit::theme::{TextRole, TokenColor, UiFonts, UiTheme, surface_floats};
 use bevy_ui_app::kit::toast::{ToastQueue, ToastTone};
 use bevy_ui_app::kit::toggle::{Segment, UiSegmented, UiToggle};
-use bevy_ui_app::kit::toolbar::{ToolbarItem, ToolbarPressed, UiToolbar};
+use bevy_ui_app::kit::toolbar::{ToolbarItem, ToolbarPressed, ToolbarScrollSource, UiToolbar};
 use bevy_ui_app::kit::virtual_list::VirtualMetrics;
 use bevy_ui_app::{
     BevyUiPlugin, BevyUiStartup, ChromeMode, CurrentLook, UiLayout, UiSettings, UiShell,
-    WindowChrome, chrome,
+    UserThemes, WindowChrome, appearance, chrome,
 };
 
 const BLUE: [u8; 3] = [0x3b, 0x82, 0xf6];
@@ -231,6 +230,7 @@ fn setup(
     let floats = surface_floats(&look.tokens);
     let side_w = layout.sidebar("main", 268.0_f32).width;
     let mut sidebar_entity = Entity::PLACEHOLDER;
+    let mut main_scroll = Entity::PLACEHOLDER;
     let mut scroll_entity = Entity::PLACEHOLDER;
     let mut top_spacer = Entity::PLACEHOLDER;
     let mut rows_host = Entity::PLACEHOLDER;
@@ -250,10 +250,11 @@ fn setup(
             chrome_state.maximised,
             UiToolbar::new()
                 .leading(vec![ToolbarItem::icon(Icon::Sidebar, "Toggle sidebar")])
-                .title("Claude Code", Some(Icon::Play))
-                .status("20:53 \u{2014} Open Command Palette")
+                .title("Prowl", None)
                 .picker("Zed", [0xf9, 0x73, 0x16])
                 .trailing(vec![
+                    ToolbarItem::icon(Icon::Search, "Command Palette"),
+                    ToolbarItem::icon(Icon::Gear, "Appearance settings"),
                     ToolbarItem::action(Icon::Play, "Run"),
                     ToolbarItem::action(Icon::Terminal, "Build"),
                     ToolbarItem::action(Icon::Check, "Check"),
@@ -464,7 +465,7 @@ fn setup(
                             );
                         });
 
-                        UiScrollArea::vertical().spawn_in(view, |scroll| {
+                        main_scroll = UiScrollArea::vertical().spawn_in(view, |scroll| {
                             let files = parse_unified(SHELL_DIFF);
                             spawn_diff(scroll, &files, &tokens, &f, &DiffOptions::default());
                         });
@@ -557,66 +558,9 @@ fn setup(
                                     ..default()
                                 })
                                 .with_children(|col| {
-                                    UiSettingsGroup::new("Workspace Look")
-                                        .subtitle("Switch OS chrome and colour scheme live.")
+                                    UiSettingsGroup::new("Workspace")
                                         .spawn_in(col, |rows| {
-                                            UiSettingsRow::new(0, "OS Skin")
-                                                .description("Preview native platform styling.")
-                                                .spawn_in(rows, |c| {
-                                                    let seg = UiSegmented::text_options(
-                                                        "Skin",
-                                                        ["Auto", "macOS", "Windows", "GNOME", "KDE"],
-                                                        0,
-                                                    )
-                                                    .spawn_in(c);
-                                                    c.commands().entity(seg).observe(
-                                                        |ev: On<ValueChange<usize>>,
-                                                         mut settings: ResMut<UiSettings>| {
-                                                            let choices = [
-                                                                SkinChoice::Auto,
-                                                                SkinChoice::Fixed(Skin::MacOs),
-                                                                SkinChoice::Fixed(Skin::Windows),
-                                                                SkinChoice::Fixed(Skin::Gnome),
-                                                                SkinChoice::Fixed(Skin::Kde),
-                                                            ];
-                                                            if let Some(skin) =
-                                                                choices.get(ev.value)
-                                                            {
-                                                                settings.0.skin = *skin;
-                                                            }
-                                                        },
-                                                    );
-                                                });
-                                            UiSettingsRow::new(1, "Theme")
-                                                .description("Dark, Light, or Liquid Glass.")
-                                                .spawn_in(rows, |c| {
-                                                    let seg = UiSegmented::text_options(
-                                                        "Theme",
-                                                        ["Dark", "Light", "Glass Dark", "Glass Light"],
-                                                        0,
-                                                    )
-                                                    .spawn_in(c);
-                                                    c.commands().entity(seg).observe(
-                                                        |ev: On<ValueChange<usize>>,
-                                                         mut settings: ResMut<UiSettings>| {
-                                                            let choices = [
-                                                                ThemeChoice::Fixed(Theme::Dark),
-                                                                ThemeChoice::Fixed(Theme::Light),
-                                                                ThemeChoice::Fixed(
-                                                                    Theme::LiquidGlassDark,
-                                                                ),
-                                                                ThemeChoice::Fixed(
-                                                                    Theme::LiquidGlassLight,
-                                                                ),
-                                                            ];
-                                                            if let Some(th) = choices.get(ev.value)
-                                                            {
-                                                                settings.0.theme = th.clone();
-                                                            }
-                                                        },
-                                                    );
-                                                });
-                                            UiSettingsRow::new(2, "Notifications")
+                                            UiSettingsRow::new(0, "Notifications")
                                                 .description("Alert when an agent blocks or exits.")
                                                 .spawn_in(rows, |c| {
                                                     UiToggle::switch("Agent alerts", true)
@@ -630,6 +574,7 @@ fn setup(
                     .id();
             });
         });
+        root.commands().entity(tb).insert(ToolbarScrollSource(main_scroll));
     });
 
     state.sidebar_entity = sidebar_entity;
@@ -749,12 +694,22 @@ fn on_toolbar_pressed(
     mut state: ResMut<ShellState>,
     mut focus: ResMut<InputFocus>,
     mut focus_visible: ResMut<InputFocusVisible>,
+    settings: Res<UiSettings>,
+    themes: Res<UserThemes>,
 ) {
     match ev.name.as_str() {
         "Toggle sidebar" => {
             layout.sidebar("main", 268.0_f32).toggle();
         }
-        "Status" => {
+        "Appearance settings" => {
+            UiPopover::at(12.0, bevy_ui_app::kit::toolbar::HEIGHT)
+                .width(450.0)
+                .title("Settings")
+                .spawn_overlay(&mut commands, |panel| {
+                    appearance::spawn_panel(panel, &settings.0, &themes.set);
+                });
+        }
+        "Command Palette" => {
             if let Some(p) = state.palette_entity.take() {
                 commands.entity(p).despawn();
             } else {

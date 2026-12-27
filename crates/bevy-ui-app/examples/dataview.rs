@@ -8,18 +8,20 @@
 use bevy::prelude::*;
 use bevy::ui_widgets::ValueChange;
 use bevy_ui_app::core::datalist::Value;
-use bevy_ui_app::core::skin::{Skin, SkinChoice};
 use bevy_ui_app::core::status::Status;
 use bevy_ui_app::kit::data_view::{
     DataViewAction, DataViewActionKind, DataViewBulkAction, DataViewColumn, DataViewDensity,
     DataViewFacet, DataViewMode, DataViewRowData, DataViewState, UiDataView,
 };
+use bevy_ui_app::kit::icons::Icon;
+use bevy_ui_app::kit::popover::UiPopover;
 use bevy_ui_app::kit::theme::TextRole;
 use bevy_ui_app::kit::toast::{ToastQueue, ToastTone};
 use bevy_ui_app::kit::toggle::UiSegmented;
-use bevy_ui_app::kit::toolbar::UiToolbar;
+use bevy_ui_app::kit::toolbar::{ToolbarItem, ToolbarPressed, ToolbarScrollSource, UiToolbar};
 use bevy_ui_app::{
-    BevyUiPlugin, BevyUiStartup, ChromeMode, CurrentLook, UiSettings, UiShell, WindowChrome, chrome,
+    BevyUiPlugin, BevyUiStartup, ChromeMode, CurrentLook, UiSettings, UiShell, UserThemes,
+    WindowChrome, appearance, chrome,
 };
 
 const OWNERS: [&str; 6] = [
@@ -139,7 +141,29 @@ fn main() {
                 .persist(true),
         )
         .add_systems(Startup, setup.after(BevyUiStartup))
+        .add_systems(Update, bind_table_scroll)
         .run();
+}
+
+#[derive(Component)]
+struct TableToolbar(Entity);
+
+fn bind_table_scroll(
+    mut commands: Commands,
+    bars: Query<(Entity, &TableToolbar), Without<ToolbarScrollSource>>,
+    hierarchy: Query<&Children>,
+    scrolls: Query<(), With<bevy_ui_app::kit::scroll::UiScrollContainer>>,
+) {
+    for (toolbar, view) in &bars {
+        if let Some(viewport) = hierarchy
+            .iter_descendants(view.0)
+            .find(|e| scrolls.contains(*e))
+        {
+            commands
+                .entity(toolbar)
+                .insert(ToolbarScrollSource(viewport));
+        }
+    }
 }
 
 fn setup(
@@ -161,10 +185,11 @@ fn setup(
         DataViewMode::Error(_) => 3,
     };
 
+    let mut toolbar = Entity::PLACEHOLDER;
     let mut view_entity = Entity::PLACEHOLDER;
 
     commands.entity(shell.content).with_children(|root| {
-        chrome::spawn_toolbar(
+        toolbar = chrome::spawn_toolbar(
             root,
             chrome_state.mode,
             &current.look.metrics,
@@ -172,8 +197,11 @@ fn setup(
             chrome_state.maximised,
             UiToolbar::new()
                 .title("Jobs Data View", None)
-                .status(format!("{count} jobs")),
+                .summary(format!("{count} jobs"))
+                .trailing(vec![ToolbarItem::icon(Icon::Gear, "Appearance settings")]),
         );
+        root.commands().entity(toolbar).observe(open_appearance);
+
 
         root.spawn(Node {
             width: Val::Percent(100.0_f32),
@@ -185,7 +213,7 @@ fn setup(
             ..default()
         })
         .with_children(|page| {
-            // Header row: title + mode switcher + OS skin switcher
+            // Header row: title + demo mode switcher
             page.spawn(Node {
                 width: Val::Percent(100.0_f32),
                 flex_direction: FlexDirection::Row,
@@ -250,26 +278,6 @@ fn setup(
                         },
                     );
 
-                    let skin_seg = UiSegmented::text_options(
-                        "Skin",
-                        ["Auto", "macOS", "Windows", "GNOME", "KDE"],
-                        0,
-                    )
-                    .spawn_in(rhs);
-                    rhs.commands().entity(skin_seg).observe(
-                        |ev: On<ValueChange<usize>>, mut settings: ResMut<UiSettings>| {
-                            let choices = [
-                                SkinChoice::Auto,
-                                SkinChoice::Fixed(Skin::MacOs),
-                                SkinChoice::Fixed(Skin::Windows),
-                                SkinChoice::Fixed(Skin::Gnome),
-                                SkinChoice::Fixed(Skin::Kde),
-                            ];
-                            if let Some(s) = choices.get(ev.value) {
-                                settings.0.skin = *s;
-                            }
-                        },
-                    );
                 });
             });
 
@@ -349,5 +357,22 @@ fn setup(
         });
     });
 
+    commands.entity(toolbar).insert(TableToolbar(view_entity));
     commands.insert_resource(DemoHandle { view: view_entity });
+}
+
+fn open_appearance(
+    event: On<ToolbarPressed>,
+    mut commands: Commands,
+    settings: Res<UiSettings>,
+    themes: Res<UserThemes>,
+) {
+    if event.name == "Appearance settings" {
+        UiPopover::at(12.0, bevy_ui_app::kit::toolbar::HEIGHT)
+            .width(450.0)
+            .title("Settings")
+            .spawn_overlay(&mut commands, |panel| {
+                appearance::spawn_panel(panel, &settings.0, &themes.set);
+            });
+    }
 }

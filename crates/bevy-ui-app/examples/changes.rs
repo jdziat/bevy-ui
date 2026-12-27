@@ -1,28 +1,28 @@
 //! Code Review / Diff Workbench example (ported from manta-ray's Q7 Changes surface).
 //!
 //! Features a split pane with a searchable file list (`M`/`A`/`D` status chips + `+N/-M` line
-//! stats), `UiClusterBar` view controls, live OS skin switcher, and a syntax-highlighted unified
+//! stats), `UiClusterBar` view controls, Appearance settings, and a syntax-highlighted unified
 //! diff viewer with hunk headers and line numbers.
 //!
 //! `cargo run -p bevy-ui-app --example changes`
 
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, ValueChange};
-use bevy_ui_app::core::skin::{Skin, SkinChoice};
 use bevy_ui_app::kit::chip::{ChipKind, UiChip};
 use bevy_ui_app::kit::controls::{ClusterItem, ClusterPressed, UiClusterBar};
 use bevy_ui_app::kit::diff::{DiffOptions, parse_unified, spawn_diff};
 use bevy_ui_app::kit::divider::UiDivider;
 use bevy_ui_app::kit::field::UiTextField;
 use bevy_ui_app::kit::icons::Icon;
+use bevy_ui_app::kit::popover::UiPopover;
 use bevy_ui_app::kit::scroll::UiScrollArea;
 use bevy_ui_app::kit::sidebar::UiNavRow;
 use bevy_ui_app::kit::theme::{SurfaceKind, TextRole, UiFonts, UiTheme, surface_node};
 use bevy_ui_app::kit::toast::{ToastQueue, ToastTone};
-use bevy_ui_app::kit::toggle::UiSegmented;
-use bevy_ui_app::kit::toolbar::UiToolbar;
+use bevy_ui_app::kit::toolbar::{ToolbarItem, ToolbarPressed, ToolbarScrollSource, UiToolbar};
 use bevy_ui_app::{
-    BevyUiPlugin, BevyUiStartup, ChromeMode, CurrentLook, UiSettings, UiShell, WindowChrome, chrome,
+    BevyUiPlugin, BevyUiStartup, ChromeMode, CurrentLook, UiSettings, UiShell, UserThemes,
+    WindowChrome, appearance, chrome,
 };
 
 struct ChangedFile {
@@ -217,10 +217,11 @@ fn setup(
     let total_removed: usize = CHANGED_FILES.iter().map(|f| f.removed).sum();
     let mut list_host = Entity::PLACEHOLDER;
     let mut diff_host = Entity::PLACEHOLDER;
+    let mut diff_scroll = Entity::PLACEHOLDER;
     let mut diff_title = Entity::PLACEHOLDER;
 
     commands.entity(shell.content).with_children(|root| {
-        chrome::spawn_toolbar(
+        let toolbar = chrome::spawn_toolbar(
             root,
             chrome_state.mode,
             &current.look.metrics,
@@ -228,8 +229,10 @@ fn setup(
             chrome_state.maximised,
             UiToolbar::new()
                 .title("Changes", None)
-                .status(format!("+{} -{}", total_added, total_removed)),
+                .summary(format!("+{} -{}", total_added, total_removed))
+                .trailing(vec![ToolbarItem::icon(Icon::Gear, "Appearance settings")]),
         );
+        root.commands().entity(toolbar).observe(open_appearance);
 
         // Header bar
         root.spawn(Node {
@@ -292,27 +295,6 @@ fn setup(
                             toasts.push(ToastTone::Success, format!("Marked {path} reviewed"));
                         }
                         _ => {}
-                    },
-                );
-
-                let skin_seg = UiSegmented::text_options(
-                    "Skin",
-                    ["Auto", "macOS", "Windows", "GNOME", "KDE"],
-                    0,
-                )
-                .spawn_in(rhs);
-                rhs.commands().entity(skin_seg).observe(
-                    |ev: On<ValueChange<usize>>, mut settings: ResMut<UiSettings>| {
-                        let choices = [
-                            SkinChoice::Auto,
-                            SkinChoice::Fixed(Skin::MacOs),
-                            SkinChoice::Fixed(Skin::Windows),
-                            SkinChoice::Fixed(Skin::Gnome),
-                            SkinChoice::Fixed(Skin::Kde),
-                        ];
-                        if let Some(s) = choices.get(ev.value) {
-                            settings.0.skin = *s;
-                        }
                     },
                 );
             });
@@ -390,7 +372,7 @@ fn setup(
                         ))
                         .id();
 
-                    UiScrollArea::vertical().spawn_in(pane, |scroll| {
+                    diff_scroll = UiScrollArea::vertical().spawn_in(pane, |scroll| {
                         diff_host = scroll
                             .spawn(Node {
                                 width: Val::Percent(100.0_f32),
@@ -402,6 +384,9 @@ fn setup(
                     });
                 });
         });
+        root.commands()
+            .entity(toolbar)
+            .insert(ToolbarScrollSource(diff_scroll));
     });
 
     state.list_host = list_host;
@@ -477,5 +462,21 @@ fn sync_diff_on_theme_change(
 ) {
     if (theme.is_changed() || fonts.is_changed()) && state.diff_host != Entity::PLACEHOLDER {
         rebuild_diff(&mut commands, &state, &theme, &fonts);
+    }
+}
+
+fn open_appearance(
+    event: On<ToolbarPressed>,
+    mut commands: Commands,
+    settings: Res<UiSettings>,
+    themes: Res<UserThemes>,
+) {
+    if event.name == "Appearance settings" {
+        UiPopover::at(12.0, bevy_ui_app::kit::toolbar::HEIGHT)
+            .width(450.0)
+            .title("Settings")
+            .spawn_overlay(&mut commands, |panel| {
+                appearance::spawn_panel(panel, &settings.0, &themes.set);
+            });
     }
 }
