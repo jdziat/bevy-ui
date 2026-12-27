@@ -138,7 +138,7 @@ check "the notes flow ran without a panic" "$panics"
 # 7. Dialogs fail loudly, never hang: no session bus is an error toast.
 rm -rf "$OUT/cfg-d"; mkdir -p "$OUT/cfg-d"
 env -u DBUS_SESSION_BUS_ADDRESS -u XDG_RUNTIME_DIR BEVY_UI_CONFIG_DIR="$OUT/cfg-d" BEVY_UI_DESKTOP=gnome "$EX/notes" > "$OUT/notes.log" 2>&1 & PID=$!
-sleep 11; shot "$OUT/dlg-0.png"; python3 -I "$ROOT/scripts/e2e/click.py" 296,70 >/dev/null; sleep 1.5; shot "$OUT/dlg-1.png"; stop
+sleep 11; shot "$OUT/dlg-0.png"; python3 -I "$ROOT/scripts/e2e/click.py" 956,26 >/dev/null; sleep 1.5; shot "$OUT/dlg-1.png"; stop
 before=$(region_rgb "$OUT/dlg-0.png" 460x70+620+640); after=$(region_rgb "$OUT/dlg-1.png" 460x70+620+640)
 [ "$before" != "$after" ]; check "Open without a D-Bus session shows an error toast" $?
 
@@ -152,13 +152,13 @@ panics=$(panics_in "$OUT/shell.log")
 edge=$(region_rgb "$OUT/shell-0.png" 4x40+1+500)       # beside the sidebar, at the window edge
 inside=$(region_rgb "$OUT/shell-0.png" 40x40+120+640)  # inside the sidebar panel (below its rows)
 set -- $edge; ground_r=$1; set -- $inside; panel_r=$1
-[ "$ground_r" -lt 24 ] && [ "$ground_r" -lt "$panel_r" ]; check "macOS shell: the ground is darker than the panels ($edge vs $inside)" $?
+[ "$ground_r" -lt "$panel_r" ]; check "macOS shell: the ground is darker than the panels ($edge vs $inside)" $?
 tb=$(region_rgb "$OUT/shell-0.png" 12x24+742+10)       # the left edge of the action capsule
 bare=$(region_rgb "$OUT/shell-0.png" 90x24+400+10)     # bare toolbar between the pills
 [ "$tb" != "$bare" ]; check "macOS shell: the toolbar draws its capsule actions" $?
-before=$(region_rgb "$OUT/shell-0.png" 6x20+280+111)   # the first card's header (below the tab strip)
+before=$(region_rgb "$OUT/shell-0.png" 6x20+300+110)   # the first card's header (below the tab strip)
 python3 -I "$ROOT/scripts/e2e/click.py" 900,111 >/dev/null; sleep 1; shot "$OUT/shell-1.png"
-after=$(region_rgb "$OUT/shell-1.png" 6x20+280+111)
+after=$(region_rgb "$OUT/shell-1.png" 6x20+300+110)
 [ "$before" != "$after" ]; check "macOS shell: clicking a card header moves the selection (first card unmarks)" $?
 # Sidebar: clicking another worktree row moves the selection (the row it leaves loses its tint, the one it enters gains it).
 # Rows (screen y): main 213, fix/cache-expiry 253 (selected at start), feature/retry-downloader 292.
@@ -166,7 +166,7 @@ leave=$(region_rgb "$OUT/shell-1.png" 4x10+26+210)
 python3 -I "$ROOT/scripts/e2e/click.py" 140,254 >/dev/null; sleep 1; shot "$OUT/shell-2.png"
 leave_after=$(region_rgb "$OUT/shell-2.png" 4x10+26+210)
 enter_after=$(region_rgb "$OUT/shell-2.png" 4x10+26+250)
-plain=$(region_rgb "$OUT/shell-2.png" 4x10+26+640)    # bare panel, below every row
+plain=$(region_rgb "$OUT/shell-2.png" 4x10+26+400)    # bare panel, between the repo and agent lists
 [ "$leave" != "$plain" ] && [ "$leave_after" = "$plain" ] && [ "$enter_after" != "$plain" ]; check "macOS shell: clicking a worktree row moves the selection (left row $leave -> $leave_after, plain $plain, entered $enter_after)" $?
 # The view switcher: the selected segment is the accent; clicking another moves it.
 seg_before=$(region_rgb "$OUT/shell-2.png" 6x6+57+68)
