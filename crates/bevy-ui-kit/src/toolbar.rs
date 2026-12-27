@@ -5,7 +5,7 @@ use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::picking::events::{Click, DragStart, Pointer};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::BorderRadius;
+use bevy::ui::{BorderRadius, UiGlobalTransform, UiSystems};
 use bevy::ui_widgets::{Activate, Button as CoreButton};
 use bevy_ui_core::tokens::{Rgb, Tokens};
 
@@ -19,7 +19,7 @@ use crate::theme::{
 };
 
 pub const FLAT_RADIUS: f32 = 6.0_f32;
-pub const HEIGHT: f32 = 44.0_f32;
+pub const HEIGHT: f32 = 52.0_f32;
 pub const LIGHTS_W: f32 = 78.0_f32;
 pub const EDGE_PAD: f32 = 12.0_f32;
 pub const CLUSTER_GAP: f32 = 12.0_f32;
@@ -195,6 +195,7 @@ pub struct UiToolbar {
     pub leading: Vec<ToolbarItem>,
     pub title: Option<(String, Option<Icon>)>,
     pub status: Option<String>,
+    pub summary: Option<String>,
     pub picker: Option<(String, Rgb)>,
     pub trailing: Vec<ToolbarItem>,
     pub reserve: (f32, f32),
@@ -212,6 +213,7 @@ impl UiToolbar {
             leading: Vec::new(),
             title: None,
             status: None,
+            summary: None,
             picker: None,
             trailing: Vec::new(),
             reserve: (0.0_f32, 0.0_f32),
@@ -228,9 +230,15 @@ impl UiToolbar {
         self
     }
 
-    /// Clickable centered status pill (emits [`ToolbarPressed`] with `name = "Status"` when clicked).
+    /// Clickable trailing status pill (emits [`ToolbarPressed`] with `name = "Status"` when clicked).
     pub fn status(mut self, text: impl Into<String>) -> Self {
         self.status = Some(text.into());
+        self
+    }
+
+    /// Read-only text in the trailing cluster, without a pill or button hit target.
+    pub fn summary(mut self, text: impl Into<String>) -> Self {
+        self.summary = Some(text.into());
         self
     }
 
@@ -279,16 +287,21 @@ impl UiToolbar {
         let title = self.title;
         let status = self.status;
         let picker = self.picker;
+        let summary = self.summary;
         let trailing = self.trailing;
 
         cmd.with_children(|bar| {
             // Left cluster
-            bar.spawn(Node {
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(8.0_f32),
-                ..default()
-            })
+            bar.spawn((
+                ToolbarSide,
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(8.0_f32),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ))
             .with_children(|left| {
                 for it in leading {
                     let mut b = if it.label.is_empty() {
@@ -297,9 +310,11 @@ impl UiToolbar {
                             it.icon.unwrap_or(Icon::Dots),
                             &it.name,
                         )
-                        .large()
+                        .size(ControlSize::Medium)
                     } else {
-                        let mut btn = UiButton::secondary(&it.label).name(&it.name).large();
+                        let mut btn = UiButton::secondary(&it.label)
+                            .name(&it.name)
+                            .size(ControlSize::Medium);
                         if let Some(ic) = it.icon {
                             btn = btn.icon(ic);
                         }
@@ -315,100 +330,140 @@ impl UiToolbar {
                         name: it.name,
                     });
                 }
-
-                if let Some((text, action_icon)) = title {
-                    if let Some(ic) = action_icon {
-                        left.spawn((
-                            surface_node(
-                                SurfaceKind::Capsule,
-                                Node {
-                                    height: Val::Px(30.0_f32),
-                                    padding: UiRect::axes(Val::Px(14.0_f32), Val::Px(0.0_f32)),
-                                    flex_direction: FlexDirection::Row,
-                                    align_items: AlignItems::Center,
-                                    column_gap: Val::Px(8.0_f32),
-                                    border: UiRect::all(Val::Px(1.0_f32)),
-                                    ..default()
-                                },
-                            ),
-                            CoreButton,
-                            Hovered::default(),
-                            TabIndex(0),
-                            FocusRing::new(),
-                            ax_button(&text),
-                            ToolbarActionBinding {
-                                toolbar,
-                                name: text.clone(),
-                            },
-                        ))
-                        .with_children(|t| {
-                            t.spawn((
-                                Text::new(text),
-                                TextFont::default(),
-                                TextColor::WHITE,
-                                TextRole::semibold(),
-                            ));
-                            t.spawn(icon_node(ic, EM_SMALL, TokenColor::TextDim));
-                        });
-                    } else {
-                        left.spawn((
-                            Node {
-                                padding: UiRect::axes(Val::Px(4.0_f32), Val::Px(0.0_f32)),
-                                align_items: AlignItems::Center,
-                                ..default()
-                            },
-                            ax_node(accesskit::Role::Heading, &text),
-                            children![(
-                                Text::new(text),
-                                TextFont::default(),
-                                TextColor::WHITE,
-                                TextRole::semibold(),
-                            )],
-                        ));
-                    }
-                }
             });
 
-            // Center clickable status pill
-            if let Some(text) = status {
+            if title.is_some() {
+                let inset = Val::Px(EDGE_PAD + self.reserve.0.max(self.reserve.1));
                 bar.spawn((
-                    surface_node(
-                        SurfaceKind::Capsule,
-                        Node {
-                            height: Val::Px(26.0_f32),
-                            padding: UiRect::axes(Val::Px(14.0_f32), Val::Px(0.0_f32)),
-                            align_items: AlignItems::Center,
-                            justify_content: JustifyContent::Center,
-                            border: UiRect::all(Val::Px(1.0_f32)),
-                            ..default()
-                        },
-                    ),
-                    CoreButton,
-                    Hovered::default(),
-                    TabIndex(0),
-                    FocusRing::new(),
-                    ax_button("Status"),
-                    ToolbarActionBinding {
-                        toolbar,
-                        name: "Status".to_string(),
+                    ToolbarTitle,
+                    Pickable::IGNORE,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: inset,
+                        right: inset,
+                        top: Val::Px(0.0),
+                        bottom: Val::Px(0.0),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        overflow: Overflow::clip(),
+                        ..default()
                     },
-                    children![(
-                        Text::new(text),
-                        TextFont::default(),
-                        TextColor::WHITE,
-                        TextRole::caption(),
-                    )],
-                ));
+                ))
+                .with_children(|center| {
+                    if let Some((text, action_icon)) = title {
+                        if let Some(ic) = action_icon {
+                            center
+                                .spawn((
+                                    surface_node(
+                                        SurfaceKind::Capsule,
+                                        Node {
+                                            height: Val::Px(30.0_f32),
+                                            padding: UiRect::axes(
+                                                Val::Px(14.0_f32),
+                                                Val::Px(0.0_f32),
+                                            ),
+                                            flex_direction: FlexDirection::Row,
+                                            align_items: AlignItems::Center,
+                                            column_gap: Val::Px(8.0_f32),
+                                            border: UiRect::all(Val::Px(1.0_f32)),
+                                            ..default()
+                                        },
+                                    ),
+                                    CoreButton,
+                                    Hovered::default(),
+                                    TabIndex(0),
+                                    FocusRing::new(),
+                                    ax_button(&text),
+                                    ToolbarActionBinding {
+                                        toolbar,
+                                        name: text.clone(),
+                                    },
+                                ))
+                                .with_children(|t| {
+                                    t.spawn((
+                                        Text::new(text),
+                                        TextLayout::new_with_no_wrap(),
+                                        Pickable::IGNORE,
+                                        TextFont::default(),
+                                        TextColor::WHITE,
+                                        TextRole::semibold(),
+                                    ));
+                                    t.spawn(icon_node(ic, EM_SMALL, TokenColor::TextDim));
+                                });
+                        } else {
+                            center.spawn((
+                                Node {
+                                    padding: UiRect::axes(Val::Px(4.0_f32), Val::Px(0.0_f32)),
+                                    align_items: AlignItems::Center,
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                                ax_node(accesskit::Role::Heading, &text),
+                                children![(
+                                    Text::new(text),
+                                    TextLayout::new_with_no_wrap(),
+                                    Pickable::IGNORE,
+                                    TextFont::default(),
+                                    TextColor::WHITE,
+                                    TextRole::semibold(),
+                                )],
+                            ));
+                        }
+                    }
+                });
             }
 
             // Right cluster
-            bar.spawn(Node {
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(10.0_f32),
-                ..default()
-            })
+            bar.spawn((
+                ToolbarSide,
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(10.0_f32),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ))
             .with_children(|right| {
+                if let Some(text) = summary {
+                    right.spawn((
+                        Text::new(text),
+                        TextLayout::new_with_no_wrap(),
+                        TextRole::caption(),
+                        Pickable::IGNORE,
+                    ));
+                }
+                if let Some(text) = status {
+                    right.spawn((
+                        surface_node(
+                            SurfaceKind::Capsule,
+                            Node {
+                                height: Val::Px(28.0_f32),
+                                padding: UiRect::axes(Val::Px(14.0_f32), Val::Px(0.0_f32)),
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                border: UiRect::all(Val::Px(1.0_f32)),
+                                ..default()
+                            },
+                        ),
+                        CoreButton,
+                        Hovered::default(),
+                        TabIndex(0),
+                        FocusRing::new(),
+                        ax_button("Status"),
+                        ToolbarActionBinding {
+                            toolbar,
+                            name: "Status".to_string(),
+                        },
+                        children![(
+                            Text::new(text),
+                            TextFont::default(),
+                            TextColor::WHITE,
+                            TextRole::caption(),
+                        )],
+                    ));
+                }
+
                 if let Some((label, tint)) = picker {
                     right
                         .spawn((
@@ -479,7 +534,7 @@ impl UiToolbar {
                             for it in trailing {
                                 let mut b = UiButton::ghost(&it.label)
                                     .name(&it.name)
-                                    .size(ControlSize::Small)
+                                    .size(ControlSize::Medium)
                                     .disabled(!it.enabled)
                                     .checked(it.checked);
                                 if let Some(ic) = it.icon {
@@ -494,9 +549,97 @@ impl UiToolbar {
                         });
                 }
             });
+            bar.spawn((
+                ToolbarSeparator,
+                BackgroundColor::default(),
+                Pickable::IGNORE,
+                Visibility::Hidden,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    right: Val::Px(0.0),
+                    bottom: Val::Px(0.0),
+                    height: Val::Px(1.0),
+                    ..default()
+                },
+                crate::theme::BgRole(TokenColor::Line),
+            ));
         });
 
         toolbar
+    }
+}
+
+/// Bind the toolbar separator to a scroll viewport (not its content entity).
+#[derive(Component)]
+pub struct ToolbarScrollSource(pub Entity);
+
+#[derive(Component)]
+struct ToolbarSeparator;
+
+#[derive(Component)]
+struct ToolbarSide;
+
+#[derive(Component)]
+struct ToolbarTitle;
+
+fn title_inset(left_edge: f32, right_edge: f32, width: f32) -> f32 {
+    (left_edge.max(width - right_edge) + CLUSTER_GAP).min(width * 0.5)
+}
+
+// Balance the space taken up by the two clusters without shifting the title.
+// Clip the title rather than shifting it into an occupied cluster at narrow widths.
+fn layout_title(
+    bars: Query<(&ComputedNode, &UiGlobalTransform, &Children), With<ToolbarBarRoot>>,
+    sides: Query<(&ComputedNode, &UiGlobalTransform), With<ToolbarSide>>,
+    mut titles: Query<&mut Node, With<ToolbarTitle>>,
+) {
+    for (bounds, root, children) in &bars {
+        let w = bounds.size().x;
+        if w <= 0.0 {
+            continue;
+        }
+        let mut side_bounds = children.iter().filter_map(|child| sides.get(child).ok());
+        let (Some((left, left_transform)), Some((right, right_transform))) =
+            (side_bounds.next(), side_bounds.next())
+        else {
+            continue;
+        };
+        let x0 = root.translation.x - w * 0.5;
+        let left_edge = left_transform.translation.x - x0 + left.size().x * 0.5;
+        let right_edge = right_transform.translation.x - x0 - right.size().x * 0.5;
+        let inset = Val::Px(title_inset(
+            left_edge * bounds.inverse_scale_factor(),
+            right_edge * bounds.inverse_scale_factor(),
+            w * bounds.inverse_scale_factor(),
+        ));
+        for child in children.iter() {
+            if let Ok(mut title) = titles.get_mut(child)
+                && title.left != inset
+            {
+                title.left = inset;
+                title.right = inset;
+            }
+        }
+    }
+}
+
+fn sync_separators(
+    bars: Query<(&ToolbarScrollSource, &Children)>,
+    positions: Query<&ScrollPosition>,
+    mut separators: Query<&mut Visibility, With<ToolbarSeparator>>,
+) {
+    for (source, children) in &bars {
+        let visible = positions.get(source.0).is_ok_and(|pos| pos.y > 0.0);
+        for child in children.iter() {
+            if let Ok(mut v) = separators.get_mut(child) {
+                v.set_if_neq(if visible {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                });
+            }
+        }
     }
 }
 
@@ -508,7 +651,14 @@ impl Plugin for ToolbarPlugin {
         app.add_observer(on_toolbar_item_activate)
             .add_observer(on_toolbar_drag_start)
             .add_observer(on_toolbar_click)
-            .add_systems(PostUpdate, sync_toolbar_pills);
+            .add_systems(
+                PostUpdate,
+                (
+                    sync_toolbar_pills,
+                    sync_separators,
+                    layout_title.after(UiSystems::Layout),
+                ),
+            );
     }
 }
 
@@ -568,6 +718,45 @@ fn sync_toolbar_pills(
         if hovered.get() && bg.0 != Color::NONE {
             bg.0 = rgb(lerp_rgb(capsule_fill_rgb(t), t.text, 0.07_f32));
             *border = BorderColor::all(rim_color(t));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_keeps_the_window_midpoint_with_unequal_clusters() {
+        let width = 600.0;
+        let inset = title_inset(110.0, 430.0, width);
+        assert_eq!(inset, 182.0);
+        assert_eq!((inset + width - inset) / 2.0, width / 2.0);
+        assert_eq!(title_inset(110.0, 140.0, 250.0), 122.0);
+        assert_eq!(title_inset(180.0, 160.0, 250.0), 125.0);
+    }
+
+    #[test]
+    fn separator_only_shows_once_content_scrolls() {
+        let mut app = App::new();
+        app.add_systems(Update, sync_separators);
+        let viewport = app.world_mut().spawn(ScrollPosition::default()).id();
+        let bar = app.world_mut().spawn(ToolbarScrollSource(viewport)).id();
+        let line = app
+            .world_mut()
+            .spawn((ToolbarSeparator, Visibility::Hidden, ChildOf(bar)))
+            .id();
+        for (y, expected) in [
+            (0.0, Visibility::Hidden),
+            (10.0, Visibility::Inherited),
+            (0.0, Visibility::Hidden),
+        ] {
+            app.world_mut()
+                .get_mut::<ScrollPosition>(viewport)
+                .unwrap()
+                .y = y;
+            app.update();
+            assert_eq!(*app.world().get::<Visibility>(line).unwrap(), expected);
         }
     }
 }
