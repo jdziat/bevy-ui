@@ -1299,3 +1299,25 @@ fn sync_toggle_a11y(
         }
     }
 }
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    #[test]
+    fn segmented_capsule_retargets_its_current_rectangle_and_snaps_with_reduced_motion() {
+        let (a, b, c) = (
+            Vec4::new(0., 0., 30., 22.),
+            Vec4::new(30., 0., 60., 22.),
+            Vec4::new(90., 0., 40., 22.),
+        );
+        let mut capsule = SegmentCapsule::default();
+        assert_eq!(mac::SEGMENT_MS, 160.0);
+        assert_eq!(capsule.advance(0, a, mac::SEGMENT_MS, 0.0, false), a);
+        let halfway = capsule.advance(1, b, mac::SEGMENT_MS, 0.080, false);
+        assert!((0.5..1.0).contains(&(halfway.x / b.x)));
+        assert_eq!(capsule.advance(2, c, mac::SEGMENT_MS, 0.0, false), halfway);
+        assert_eq!(capsule.advance(2, c, mac::SEGMENT_MS, 0.160, false), c);
+        assert_eq!(capsule.advance(0, a, mac::SEGMENT_MS, 0.0, true), a);
+    }
+}

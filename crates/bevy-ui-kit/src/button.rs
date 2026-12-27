@@ -1246,3 +1246,24 @@ fn sync_button_styles(
         }
     }
 }
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    #[test]
+    fn macos_button_hover_and_press_ease_out_on_their_respective_deadlines() {
+        let fades = ButtonFades::default();
+        for (mut transition, ms) in [(fades.hover, 120.0), (fades.press, 80.0)] {
+            assert_eq!(transition.duration_ms, ms);
+            transition.target = 1.0;
+            transition.step(ms / 2000.0, false);
+            assert!((0.5..1.0).contains(&transition.value()));
+            transition.step(ms / 2000.0, false);
+            assert_eq!(transition.value(), 1.0);
+            transition.target = 0.0;
+            transition.step(0.0, true);
+            assert_eq!(transition.value(), 0.0);
+        }
+    }
+}
