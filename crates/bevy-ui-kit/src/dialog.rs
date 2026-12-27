@@ -119,7 +119,11 @@ impl UiDialog {
                         ..default()
                     },
                 ))
-                .insert((OverlayPanel(dialog), UiTransform::IDENTITY))
+                .insert((
+                    OverlayPanel(dialog),
+                    UiTransform::IDENTITY,
+                    ax_node(accesskit::Role::GenericContainer, ""),
+                ))
                 .with_children(|panel| {
                     panel.spawn((
                         Text::new(title),
@@ -132,16 +136,20 @@ impl UiDialog {
                         TextFont::default(),
                         TextColor::WHITE,
                         TextRole::muted(),
+                        ax_node(accesskit::Role::Label, ""),
                     ));
                     panel
-                        .spawn(Node {
-                            width: Val::Percent(100.0_f32),
-                            margin: UiRect::top(Val::Px(6.0_f32)),
-                            flex_direction: FlexDirection::Row,
-                            justify_content: JustifyContent::FlexEnd,
-                            column_gap: Val::Px(8.0_f32),
-                            ..default()
-                        })
+                        .spawn((
+                            Node {
+                                width: Val::Percent(100.0_f32),
+                                margin: UiRect::top(Val::Px(6.0_f32)),
+                                flex_direction: FlexDirection::Row,
+                                justify_content: JustifyContent::FlexEnd,
+                                column_gap: Val::Px(8.0_f32),
+                                ..default()
+                            },
+                            ax_node(accesskit::Role::GenericContainer, ""),
+                        ))
                         .with_children(|actions| {
                             let cancel_e = UiButton::secondary(cancel_label).spawn_in(actions);
                             actions.commands().entity(cancel_e).insert(DialogButton {

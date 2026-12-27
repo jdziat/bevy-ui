@@ -2351,6 +2351,41 @@ fn return_in_a_confirmation_dialog_confirms() {
 }
 
 #[test]
+fn dialog_buttons_are_accessible_descendants_of_the_dialog() {
+    let mut app = TestUiApp::with_primary_window();
+    let dialog = {
+        let mut cmds = app.world_mut().commands();
+        UiDialog::new("Discard changes?", "Your edits will be lost.").spawn_overlay(&mut cmds, None)
+    };
+    app.world_mut().flush();
+    app.tick_n(3);
+
+    // AccessKit links a node only through its nearest accessible ancestor, so each button must reach the
+    // dialog root through accessible nodes alone, with no plain wrapper in between.
+    for label in ["Cancel", "OK"] {
+        let button = app
+            .find_a11y(Role::Button, label)
+            .unwrap_or_else(|| panic!("the dialog's {label} button has an accessible node"));
+        let mut cur = button;
+        let mut reached = false;
+        while let Some(parent) = app.world().get::<ChildOf>(cur).map(|p| p.parent()) {
+            if parent == dialog {
+                reached = true;
+                break;
+            }
+            assert!(
+                app.world()
+                    .get::<bevy::a11y::AccessibilityNode>(parent)
+                    .is_some(),
+                "the {label} button's parent chain has a plain wrapper that detaches it from the dialog"
+            );
+            cur = parent;
+        }
+        assert!(reached, "the {label} button sits under the dialog root");
+    }
+}
+
+#[test]
 fn tree_arrows_move_focus_between_rows() {
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};
