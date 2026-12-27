@@ -86,7 +86,6 @@ impl UiList {
                     },
                     CoreButton,
                     Hovered::default(),
-                    TabIndex(0),
                     FocusRing::inset(),
                     ax_option(&title, self.selected == Some(index)),
                     BackgroundColor::default(),
@@ -176,7 +175,6 @@ impl UiTree {
                     },
                     CoreButton,
                     Hovered::default(),
-                    TabIndex(0),
                     FocusRing::inset(),
                     ax_button(&item.label),
                     BackgroundColor::default(),
@@ -330,7 +328,6 @@ impl UiTable {
                     },
                     CoreButton,
                     Hovered::default(),
-                    TabIndex(0),
                     FocusRing::inset(),
                     ax_button(first_label),
                     BackgroundColor::default(),
@@ -368,12 +365,40 @@ impl Plugin for ListPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_row_activate)
             .add_observer(on_list_key)
+            .add_systems(PostUpdate, sync_row_tab_stops)
             .add_systems(
                 PostUpdate,
                 (sync_rows, sync_list_geometry)
                     .before(crate::theme::ThemeSyncSet)
                     .in_set(crate::UiStyleSet),
             );
+    }
+}
+
+/// Roving tab stop: a list, tree or table takes one Tab stop, on its selected row (or its first row
+/// when nothing is selected). Arrow keys move among the rows.
+fn sync_row_tab_stops(
+    mut commands: Commands,
+    owners: Query<&UiSelectionState>,
+    rows: Query<(Entity, &SelectableRow, Has<TabIndex>)>,
+) {
+    for (entity, row, has_stop) in &rows {
+        let Ok(state) = owners.get(row.owner) else {
+            continue;
+        };
+        let is_stop = match state.selected {
+            Some(selected) => selected == row.index,
+            None => row.index == 0,
+        };
+        match (is_stop, has_stop) {
+            (true, false) => {
+                commands.entity(entity).insert(TabIndex(0));
+            }
+            (false, true) => {
+                commands.entity(entity).remove::<TabIndex>();
+            }
+            _ => {}
+        }
     }
 }
 

@@ -1682,6 +1682,42 @@ fn a_list_publishes_listbox_options_and_the_selected_one_is_marked() {
 }
 
 #[test]
+fn list_has_one_tab_stop_at_the_selected_row() {
+    use bevy::input_focus::tab_navigation::TabIndex;
+
+    let mut app = TestUiApp::with_primary_window();
+    app.spawn_ui(|p| {
+        UiList::new(
+            "Repos",
+            vec![
+                ("Alpha".to_string(), None),
+                ("Beta".to_string(), None),
+                ("Gamma".to_string(), None),
+            ],
+            Some(1),
+        )
+        .spawn_in(p);
+    });
+    app.tick_n(3);
+
+    let stop = |app: &mut TestUiApp, label: &str| {
+        let e = app
+            .find_a11y(Role::ListBoxOption, label)
+            .unwrap_or_else(|| panic!("row \"{label}\" not found"));
+        app.world().get::<TabIndex>(e).is_some()
+    };
+    assert!(
+        !stop(&mut app, "Alpha"),
+        "an unselected row is not a Tab stop"
+    );
+    assert!(stop(&mut app, "Beta"), "the selected row is the Tab stop");
+    assert!(
+        !stop(&mut app, "Gamma"),
+        "an unselected row is not a Tab stop"
+    );
+}
+
+#[test]
 fn list_arrows_move_focus_and_update_accessible_selection() {
     use bevy::input::{
         ButtonState,
