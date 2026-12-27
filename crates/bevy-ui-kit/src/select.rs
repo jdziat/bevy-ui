@@ -24,6 +24,7 @@ use crate::theme::{
     FontRole, SurfaceKind, TextRole, TextSizeRole, TokenColor, UiTheme, UiWindowActive, lerp_rgb,
     rgb, surface_node,
 };
+use bevy::input_focus::{InputFocus, InputFocusVisible};
 
 /// State component on a [`UiSelect`] trigger entity.
 #[derive(Component, Clone, Debug)]
@@ -185,6 +186,8 @@ impl Plugin for SelectPlugin {
             .add_observer(on_select_option_activate)
             .add_observer(on_select_backdrop_click)
             .add_observer(on_select_escape)
+            .add_observer(on_select_option_key)
+            .add_systems(PostUpdate, focus_opened_select_popup)
             .add_systems(
                 PostUpdate,
                 (
@@ -533,6 +536,100 @@ fn clamp_select_popups(
         if node.top != Val::Px(top) {
             node.top = Val::Px(top);
         }
+    }
+}
+
+/// When a select popup opens, keyboard focus moves to its selected option (or its first option), so
+/// the arrow keys work straight away, as they do in an AppKit pop-up menu.
+fn focus_opened_select_popup(
+    popups: Query<(Entity, &SelectPopup), Added<SelectPopup>>,
+    children: Query<&Children>,
+    options: Query<(Entity, &SelectOptionRow)>,
+    selects: Query<&UiSelectState>,
+    mut focus: ResMut<InputFocus>,
+    mut focus_visible: ResMut<InputFocusVisible>,
+) {
+    for (popup, SelectPopup(select)) in &popups {
+        let mut rows: Vec<(usize, Entity)> = Vec::new();
+        let mut stack = vec![popup];
+        while let Some(e) = stack.pop() {
+            if let Ok((entity, row)) = options.get(e) {
+                rows.push((row.index, entity));
+            }
+            if let Ok(kids) = children.get(e) {
+                stack.extend(kids.iter());
+            }
+        }
+        rows.sort_unstable_by_key(|(i, _)| *i);
+        let Some(&(_, first)) = rows.first() else {
+            continue;
+        };
+        // Focus the option at the select's current index; otherwise the first option.
+        let current = selects.get(*select).ok().map(|st| st.selected);
+        let chosen = current
+            .and_then(|index| rows.iter().find(|(i, _)| *i == index).map(|(_, e)| *e))
+            .unwrap_or(first);
+        focus.set(chosen);
+        focus_visible.0 = true;
+    }
+}
+
+/// Arrow keys move among a select popup's options; Home and End jump to the ends.
+fn on_select_option_key(
+    mut event: On<bevy::input_focus::FocusedInput<bevy::input::keyboard::KeyboardInput>>,
+    mut focus: ResMut<InputFocus>,
+    mut focus_visible: ResMut<InputFocusVisible>,
+    options: Query<(Entity, &SelectOptionRow)>,
+    parents: Query<&ChildOf>,
+    children: Query<&Children>,
+) {
+    if event.input.state != bevy::input::ButtonState::Pressed
+        || focus.0 != Some(event.focused_entity)
+    {
+        return;
+    }
+    let Ok((_, current)) = options.get(event.focused_entity) else {
+        return;
+    };
+    let key = event.input.key_code;
+    if !matches!(
+        key,
+        KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::Home | KeyCode::End
+    ) {
+        return;
+    }
+    // The popup root is the top ancestor of this option.
+    let mut root = event.focused_entity;
+    while let Ok(parent) = parents.get(root) {
+        root = parent.parent();
+    }
+    let mut rows: Vec<(usize, Entity)> = Vec::new();
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        if let Ok((entity, row)) = options.get(e) {
+            rows.push((row.index, entity));
+        }
+        if let Ok(kids) = children.get(e) {
+            stack.extend(kids.iter());
+        }
+    }
+    rows.sort_unstable_by_key(|(i, _)| *i);
+    let Some(pos) = rows.iter().position(|(i, _)| *i == current.index) else {
+        return;
+    };
+    let last = rows.len().saturating_sub(1);
+    let next = match key {
+        KeyCode::ArrowUp => pos.saturating_sub(1),
+        KeyCode::ArrowDown => (pos + 1).min(last),
+        KeyCode::Home => 0,
+        KeyCode::End => last,
+        _ => pos,
+    };
+    event.propagate(false);
+    let target = rows[next].1;
+    if target != event.focused_entity {
+        focus.set(target);
+        focus_visible.0 = true;
     }
 }
 

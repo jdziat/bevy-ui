@@ -2007,6 +2007,47 @@ fn tab_stays_inside_each_modal_overlay() {
 }
 
 #[test]
+fn select_popup_takes_focus_and_arrows_move_between_options() {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+
+    let mut app = TestUiApp::with_primary_window();
+    let select_e =
+        app.spawn_ui(|p| UiSelect::new("Theme", ["Dark", "Light", "System"], 1).spawn_in(p));
+    app.tick_n(2);
+
+    app.world_mut().trigger(Activate { entity: select_e });
+    app.tick_n(3);
+
+    // Opening the popup moves focus to its selected option ("Light"), without any test-side focus call.
+    let light = app.find_a11y(Role::Button, "Light").expect("Light option");
+    assert_eq!(
+        app.world().resource::<InputFocus>().0,
+        Some(light),
+        "opening the select focuses its selected option"
+    );
+
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::ArrowDown,
+        logical_key: Key::ArrowDown,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.tick_n(3);
+
+    let system = app
+        .find_a11y(Role::Button, "System")
+        .expect("System option");
+    assert_eq!(
+        app.world().resource::<InputFocus>().0,
+        Some(system),
+        "ArrowDown moves focus to the next option"
+    );
+}
+
+#[test]
 fn stale_active_tab_still_leaves_a_tab_stop() {
     use bevy::input_focus::tab_navigation::TabIndex;
 
