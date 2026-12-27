@@ -6,6 +6,8 @@ use bevy::prelude::*;
 use bevy::ui::BorderRadius;
 use bevy::ui_widgets::{Activate, Button as CoreButton, ValueChange};
 
+use bevy_ui_core::tokens::macos_spacing as mac;
+
 use crate::a11y::{ax_button, ax_node, ax_option};
 use crate::focus::FocusRing;
 use crate::icons::{EM_SMALL, Icon, icon_node};
@@ -23,6 +25,14 @@ pub struct UiSelectionState {
 struct SelectableRow {
     owner: Entity,
     index: usize,
+}
+
+#[derive(Component)]
+enum ListGeometry {
+    List,
+    Tree { indent: f32 },
+    TableHeader,
+    TableRow,
 }
 
 /// Simple selectable list builder emitting [`ValueChange<usize>`] on the list entity.
@@ -63,6 +73,7 @@ impl UiList {
             for (index, (title, sub)) in self.rows.into_iter().enumerate() {
                 p.spawn((
                     SelectableRow { owner, index },
+                    ListGeometry::List,
                     Node {
                         width: Val::Percent(100.0_f32),
                         min_height: Val::Px(32.0_f32),
@@ -147,6 +158,7 @@ impl UiTree {
                 let indent = 8.0_f32 + item.depth as f32 * 16.0_f32;
                 p.spawn((
                     SelectableRow { owner, index },
+                    ListGeometry::Tree { indent },
                     Node {
                         width: Val::Percent(100.0_f32),
                         min_height: Val::Px(26.0_f32),
@@ -262,6 +274,7 @@ impl UiTable {
         cmd.with_children(|tbl| {
             // Header
             tbl.spawn((
+                ListGeometry::TableHeader,
                 Node {
                     width: Val::Percent(100.0_f32),
                     min_height: Val::Px(30.0_f32),
@@ -304,6 +317,7 @@ impl UiTable {
                 let first_label = cells.first().cloned().unwrap_or_default();
                 tbl.spawn((
                     SelectableRow { owner, index },
+                    ListGeometry::TableRow,
                     Node {
                         width: Val::Percent(100.0_f32),
                         min_height: Val::Px(30.0_f32),
@@ -354,10 +368,44 @@ impl Plugin for ListPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_row_activate).add_systems(
             PostUpdate,
-            sync_rows
+            (sync_rows, sync_list_geometry)
                 .before(crate::theme::ThemeSyncSet)
                 .in_set(crate::UiStyleSet),
         );
+    }
+}
+
+fn sync_list_geometry(theme: Res<UiTheme>, mut rows: Query<(Ref<ListGeometry>, &mut Node)>) {
+    let macos = theme.tokens().is_macos_family();
+    for (kind, mut node) in &mut rows {
+        if !theme.is_changed() && !kind.is_added() {
+            continue;
+        }
+        let (portable_height, native_height, portable_x, portable_y) = match *kind {
+            ListGeometry::List => (32.0, mac::LIST_ROW, 10.0, 6.0),
+            ListGeometry::Tree { .. } => (26.0, mac::LIST_ROW, 8.0, 3.0),
+            ListGeometry::TableHeader => (30.0, mac::TABLE_HEADER, 10.0, 6.0),
+            ListGeometry::TableRow => (30.0, mac::TABLE_ROW, 10.0, 5.0),
+        };
+        node.min_height = Val::Px(if macos {
+            native_height
+        } else {
+            portable_height
+        });
+        let mut padding = if macos {
+            UiRect::axes(Val::Px(mac::STEP), Val::Px(mac::ROW_PAD_Y))
+        } else {
+            UiRect::axes(Val::Px(portable_x), Val::Px(portable_y))
+        };
+        match *kind {
+            ListGeometry::Tree { indent } => {
+                padding.left = Val::Px(indent);
+                node.column_gap = Val::Px(if macos { mac::TIGHT } else { 6.0 });
+            }
+            ListGeometry::List => node.row_gap = Val::Px(if macos { mac::TIGHT } else { 2.0 }),
+            _ => {}
+        }
+        node.padding = padding;
     }
 }
 

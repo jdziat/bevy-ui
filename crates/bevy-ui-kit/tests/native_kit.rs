@@ -2140,3 +2140,104 @@ fn data_view_uses_native_table_density_only_on_macos() {
         }
     }
 }
+
+#[test]
+fn macos_preferences_use_native_spacing_and_sentence_case_section_labels() {
+    use bevy_ui_kit::{
+        settings::UiSettingsContent,
+        theme::{FontRole, TextRole, TextSizeRole},
+    };
+    let mut app = TestUiApp::new();
+    let (pane, group, row, list) = app.spawn_ui(|p| {
+        let mut pane = p.spawn((
+            UiSettingsContent::default(),
+            Node {
+                padding: UiRect::all(Val::Px(24.0)),
+                row_gap: Val::Px(16.0),
+                ..default()
+            },
+        ));
+        let (mut group, mut row, mut list) = (
+            Entity::PLACEHOLDER,
+            Entity::PLACEHOLDER,
+            Entity::PLACEHOLDER,
+        );
+        pane.with_children(|p| {
+            group = UiSettingsGroup::new("Appearance")
+                .subtitle("Display and color")
+                .spawn_in(p, |g| {
+                    row = UiSettingsRow::new(0, "Theme")
+                        .description("Choose appearance")
+                        .spawn_in(g, |_| {});
+                });
+            list = UiList::new(
+                "Options",
+                vec![("Default".into(), Some("Automatic".into()))],
+                None,
+            )
+            .spawn_in(p);
+        });
+        (pane.id(), group, row, list)
+    });
+    for skin in [Skin::MacOs, Skin::Windows, Skin::MacOs] {
+        let macos = skin == Skin::MacOs;
+        app.set_theme(theme_for(skin, Theme::Light));
+        let node = |id| app.world().get::<Node>(id).unwrap();
+        let child = |id| app.world().get::<Children>(id).unwrap()[0];
+        let header = child(group);
+        let label = child(header);
+        assert_eq!(
+            node(pane).padding,
+            UiRect::all(Val::Px(if macos { 20.0 } else { 24.0 }))
+        );
+        assert_eq!(node(pane).row_gap, Val::Px(if macos { 20.0 } else { 16.0 }));
+        assert_eq!(node(group).row_gap, Val::Px(8.0));
+        assert_eq!(node(header).row_gap, Val::Px(if macos { 4.0 } else { 2.0 }));
+        assert_eq!(app.world().get::<Text>(label).unwrap().0, "Appearance");
+        let role = app.world().get::<TextRole>(label).unwrap();
+        assert_eq!(
+            role.size,
+            if macos {
+                TextSizeRole::Caption
+            } else {
+                TextSizeRole::Body
+            }
+        );
+        assert_eq!(role.font, FontRole::Semibold);
+        if macos {
+            assert_eq!(app.world().get::<TextFont>(label).unwrap().font_size, 11.0);
+            assert_eq!(node(row).min_height, Val::Px(44.0));
+            assert_eq!(node(row).padding, UiRect::axes(Val::Px(12.0), Val::Px(8.0)));
+            let theme = app.world().resource::<UiTheme>();
+            for (role, size) in [
+                TextSizeRole::Micro,
+                TextSizeRole::Caption,
+                TextSizeRole::Body,
+                TextSizeRole::Title,
+                TextSizeRole::Heading,
+                TextSizeRole::Display,
+            ]
+            .into_iter()
+            .zip([10.0, 11.0, 13.0, 15.0, 20.0, 26.0])
+            {
+                assert_eq!(theme.font_size(role), size);
+            }
+        }
+        assert_eq!(
+            node(child(list)).min_height,
+            Val::Px(if macos { 24.0 } else { 32.0 })
+        );
+        assert_eq!(
+            node(child(list)).row_gap,
+            Val::Px(if macos { 4.0 } else { 2.0 })
+        );
+        assert_eq!(
+            node(child(list)).padding,
+            if macos {
+                UiRect::axes(Val::Px(8.0), Val::Px(2.0))
+            } else {
+                UiRect::axes(Val::Px(10.0), Val::Px(6.0))
+            }
+        );
+    }
+}

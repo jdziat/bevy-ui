@@ -25,7 +25,9 @@ use bevy_ui_app::kit::icons::Icon;
 use bevy_ui_app::kit::keysheet::{KeySheetClosed, UiKeySheet};
 use bevy_ui_app::kit::scroll::UiScrollArea;
 use bevy_ui_app::kit::select::UiSelect;
-use bevy_ui_app::kit::settings::{UiSettingsGroup, UiSettingsRow, spawn_skin_swatch};
+use bevy_ui_app::kit::settings::{
+    UiSettingsContent, UiSettingsGroup, UiSettingsRow, spawn_skin_swatch,
+};
 use bevy_ui_app::kit::sidebar::{UiNavRow, UiNavRowState};
 use bevy_ui_app::kit::slider::UiStepper;
 use bevy_ui_app::kit::theme::{SurfaceKind, TextRole, UiTheme, rgb, rim_color, surface_node};
@@ -255,14 +257,14 @@ fn setup(
                     UiScrollArea::vertical().spawn_in(right, |scroll| {
                         // Page 0: Appearance
                         let p0 = scroll
-                            .spawn(Node {
+                            .spawn((Node {
                                 width: Val::Percent(100.0_f32),
                                 max_width: Val::Px(780.0_f32),
                                 padding: UiRect::all(Val::Px(24.0_f32)),
                                 flex_direction: FlexDirection::Column,
                                 row_gap: Val::Px(20.0_f32),
                                 ..default()
-                            })
+                            }, UiSettingsContent::default()))
                             .with_children(|col| {
                                 col.spawn((
                                     Text::new("Appearance"),
@@ -470,7 +472,7 @@ fn setup(
 
                         // Page 1: Workspace
                         let p1 = scroll
-                            .spawn(Node {
+                            .spawn((Node {
                                 width: Val::Percent(100.0_f32),
                                 max_width: Val::Px(780.0_f32),
                                 padding: UiRect::all(Val::Px(24.0_f32)),
@@ -478,7 +480,7 @@ fn setup(
                                 flex_direction: FlexDirection::Column,
                                 row_gap: Val::Px(20.0_f32),
                                 ..default()
-                            })
+                            }, UiSettingsContent::default()))
                             .with_children(|col| {
                                 col.spawn((
                                     Text::new("Workspace"),
@@ -520,7 +522,7 @@ fn setup(
 
                         // Page 2: Shortcuts
                         let p2 = scroll
-                            .spawn(Node {
+                            .spawn((Node {
                                 width: Val::Percent(100.0_f32),
                                 max_width: Val::Px(780.0_f32),
                                 padding: UiRect::all(Val::Px(24.0_f32)),
@@ -528,7 +530,7 @@ fn setup(
                                 flex_direction: FlexDirection::Column,
                                 row_gap: Val::Px(16.0_f32),
                                 ..default()
-                            })
+                            }, UiSettingsContent::default()))
                             .with_children(|col| {
                                 col.spawn(Node {
                                     width: Val::Percent(100.0_f32),

@@ -47,6 +47,16 @@ pub const MAX_GLASS_BLUR: u32 = 80;
 /// The type scale in logical pixels: whole pixels only, so a glyph never lands on a half pixel row. Six steps, each larger
 /// than the one before.
 pub mod type_scale {
+    /// SF point sizes for the macOS skin. Section labels use CAPTION in semibold.
+    pub mod macos {
+        pub const MICRO: f32 = 10.0;
+        pub const CAPTION: f32 = 11.0;
+        pub const BODY: f32 = 13.0;
+        pub const TITLE: f32 = 15.0;
+        pub const HEADING: f32 = 20.0;
+        pub const DISPLAY: f32 = 26.0;
+    }
+
     /// Group headings.
     pub const MICRO: f32 = 11.0;
     /// Chips, captions, subtitles, code and diff text.
@@ -83,7 +93,9 @@ pub mod macos_spacing {
     pub const TABLE_HEADER: f32 = 24.0;
     pub const TABLE_ROW_COMPACT: f32 = 22.0;
     pub const TABLE_ROW_RELAXED: f32 = 28.0;
-    pub const TABLE_PAD_Y: f32 = 2.0;
+    pub const ROW_PAD_Y: f32 = 2.0;
+    pub const LIST_ROW: f32 = 24.0;
+    pub const SETTINGS_ROW: f32 = 44.0;
 }
 
 /// The monospace stack, first choice first.

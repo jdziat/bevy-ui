@@ -2,7 +2,7 @@
 //! and [`spawn_skin_swatch`]), ported from manta-ray's G11 settings specification.
 //!
 //! Each OS skin renders settings groups the way its native Settings app does:
-//! - **macOS**: 44 px rows inside a radius-10 card with inset hairlines and muted uppercase title.
+//! - **macOS**: 44 px rows inside a radius-10 card with inset hairlines and sentence-case semibold label.
 //! - **GNOME 48 (`AdwPreferencesGroup`)**: 50 px rows inside a radius-12 boxed list card with full hairlines and bold title.
 //! - **Windows 11 (`SettingsCard`)**: separate 60 px elevated cards stacked 4 px apart (radius 6, crisp elevation border).
 //! - **KDE Plasma 6 (Breeze)**: clean form rows with hairline section header and subtle Breeze spacing.
@@ -10,13 +10,20 @@
 use bevy::prelude::*;
 use bevy::ui::{BorderRadius, BoxShadow};
 use bevy_ui_core::skin::Skin;
+use bevy_ui_core::tokens::macos_spacing as mac;
 use bevy_ui_core::tokens::{Scheme, TermScheme, Theme, Tokens};
 
 use crate::controls::{fg_wash, windows_control_edge};
-use crate::theme::{TextRole, UiTheme, lerp_rgb, rgb, rim_color};
+use crate::theme::{TextRole, TextSizeRole, UiTheme, lerp_rgb, rgb, rim_color};
 
 #[derive(Component, Clone, Copy, Debug)]
 struct SettingsGroupHeader;
+
+#[derive(Component)]
+struct SettingsSectionLabel;
+
+#[derive(Component)]
+struct SettingsRowLabels;
 
 #[derive(Component, Clone, Copy, Debug)]
 struct SettingsGroupBody;
@@ -57,7 +64,7 @@ impl UiSettingsGroup {
         let mut cmd = parent.spawn(Node {
             width: Val::Percent(100.0_f32),
             flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(8.0_f32),
+            row_gap: Val::Px(mac::STEP),
             ..default()
         });
         let id = cmd.id();
@@ -74,6 +81,7 @@ impl UiSettingsGroup {
             ))
             .with_children(|hdr| {
                 hdr.spawn((
+                    SettingsSectionLabel,
                     Text::new(title),
                     TextFont::default(),
                     TextColor::WHITE,
@@ -160,13 +168,16 @@ impl UiSettingsRow {
         ));
         let id = cmd.id();
         cmd.with_children(|row| {
-            row.spawn(Node {
-                flex_grow: 1.0_f32,
-                flex_shrink: 1.0_f32,
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(2.0_f32),
-                ..default()
-            })
+            row.spawn((
+                SettingsRowLabels,
+                Node {
+                    flex_grow: 1.0_f32,
+                    flex_shrink: 1.0_f32,
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(2.0_f32),
+                    ..default()
+                },
+            ))
             .with_children(|meta| {
                 meta.spawn((
                     Text::new(title),
@@ -456,12 +467,72 @@ pub fn spawn_skin_swatch(parent: &mut ChildSpawnerCommands, skin: Skin, scheme: 
     id
 }
 
+/// Add to a preferences content column to opt into the macOS pane inset and group spacing.
+/// The authored node spacing is preserved on other skins, including when switching skins live.
+#[derive(Component, Default)]
+pub struct UiSettingsContent {
+    authored: Option<(UiRect, Val)>,
+}
+
+fn sync_settings_content(
+    theme: Res<UiTheme>,
+    mut panes: Query<(&mut UiSettingsContent, &mut Node)>,
+) {
+    let macos = theme.tokens().is_macos_family();
+    for (mut pane, mut node) in &mut panes {
+        if macos {
+            if pane.authored.is_none() {
+                pane.authored = Some((node.padding, node.row_gap));
+                node.padding = UiRect::all(Val::Px(mac::PREFERENCES_INSET));
+                node.row_gap = Val::Px(mac::GROUP_GAP);
+            }
+        } else if let Some((padding, gap)) = pane.authored {
+            pane.authored = None;
+            node.padding = padding;
+            node.row_gap = gap;
+        }
+    }
+}
+
 /// Plugin synchronizing [`UiSettingsGroup`] and [`UiSettingsRow`] geometry with the active OS skin.
 pub struct SettingsPlugin;
 
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, (sync_settings_groups, sync_settings_rows));
+        app.add_systems(
+            PostUpdate,
+            (
+                sync_settings_groups,
+                sync_settings_rows,
+                sync_settings_labels,
+                sync_settings_content,
+            )
+                .before(crate::theme::ThemeSyncSet),
+        );
+    }
+}
+
+fn sync_settings_labels(
+    theme: Res<UiTheme>,
+    mut labels: Query<(Ref<SettingsSectionLabel>, &mut TextRole)>,
+    mut stacks: Query<&mut Node, Or<(With<SettingsGroupHeader>, With<SettingsRowLabels>)>>,
+) {
+    let macos = theme.tokens().is_macos_family();
+    let size = if macos {
+        TextSizeRole::Caption
+    } else {
+        TextSizeRole::Body
+    };
+    for mut stack in &mut stacks {
+        let gap = Val::Px(if macos { mac::TIGHT } else { 2.0 });
+        if stack.row_gap != gap {
+            stack.row_gap = gap;
+        }
+    }
+    for (label, mut role) in &mut labels {
+        if (theme.is_changed() || label.is_added()) && role.size != size {
+            role.size = size;
+        }
     }
 }
 
@@ -568,8 +639,16 @@ fn sync_settings_rows(
             *border = BorderColor::all(rgb(t.line));
         } else {
             // macOS 44 px grouped rows
-            node.min_height = Val::Px(44.0_f32);
-            node.padding = UiRect::axes(Val::Px(14.0_f32), Val::Px(9.0_f32));
+            node.min_height = Val::Px(if t.is_macos_family() {
+                mac::SETTINGS_ROW
+            } else {
+                44.0
+            });
+            node.padding = if t.is_macos_family() {
+                UiRect::axes(Val::Px(mac::WINDOW_INSET), Val::Px(mac::STEP))
+            } else {
+                UiRect::axes(Val::Px(14.0), Val::Px(9.0))
+            };
             node.border = UiRect::top(if row.index == 0 {
                 Val::Px(0.0_f32)
             } else {

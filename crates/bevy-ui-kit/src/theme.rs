@@ -296,12 +296,12 @@ impl UiTheme {
         let t = &self.look.tokens;
         let base = if t.is_macos_family() {
             match role {
-                TextSizeRole::Micro => 11.0_f32,
-                TextSizeRole::Caption => 11.5_f32,
-                TextSizeRole::Body => 13.0_f32,
-                TextSizeRole::Title => 15.0_f32,
-                TextSizeRole::Heading => 20.0_f32,
-                TextSizeRole::Display => 26.0_f32,
+                TextSizeRole::Micro => type_scale::macos::MICRO,
+                TextSizeRole::Caption => type_scale::macos::CAPTION,
+                TextSizeRole::Body => type_scale::macos::BODY,
+                TextSizeRole::Title => type_scale::macos::TITLE,
+                TextSizeRole::Heading => type_scale::macos::HEADING,
+                TextSizeRole::Display => type_scale::macos::DISPLAY,
                 TextSizeRole::Fixed(px) => return px,
             }
         } else if t.gnome_flat {
