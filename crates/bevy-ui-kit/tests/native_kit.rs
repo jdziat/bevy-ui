@@ -1908,6 +1908,73 @@ fn selected_nav_row_reports_selected_to_accessibility() {
 }
 
 #[test]
+fn tree_arrows_move_focus_between_rows() {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+
+    let mut app = TestUiApp::with_primary_window();
+    app.spawn_ui(|p| {
+        UiTree::new(
+            "Files",
+            vec![
+                TreeNode {
+                    id: 1,
+                    label: "src".into(),
+                    depth: 0,
+                    has_children: true,
+                    expanded: true,
+                },
+                TreeNode {
+                    id: 2,
+                    label: "lib.rs".into(),
+                    depth: 1,
+                    has_children: false,
+                    expanded: false,
+                },
+                TreeNode {
+                    id: 3,
+                    label: "main.rs".into(),
+                    depth: 1,
+                    has_children: false,
+                    expanded: false,
+                },
+            ],
+            Some(0),
+        )
+        .spawn_in(p);
+    });
+    app.tick_n(3);
+    // The harness does not propagate visibility, so mark the rows visible as the list test does.
+    for label in ["src", "lib.rs", "main.rs"] {
+        let e = app
+            .find_a11y(Role::Button, label)
+            .unwrap_or_else(|| panic!("row \"{label}\" not found"));
+        app.world_mut()
+            .entity_mut(e)
+            .insert(bevy::camera::visibility::InheritedVisibility::VISIBLE);
+    }
+
+    let src = app.find_a11y(Role::Button, "src").expect("src row");
+    app.focus(src);
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::ArrowDown,
+        logical_key: Key::ArrowDown,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.tick_n(3);
+
+    let lib = app.find_a11y(Role::Button, "lib.rs").expect("lib.rs row");
+    assert_eq!(
+        app.world().resource::<InputFocus>().0,
+        Some(lib),
+        "ArrowDown moves focus from the first tree row to the next"
+    );
+}
+
+#[test]
 fn list_has_one_tab_stop_at_the_selected_row() {
     use bevy::input_focus::tab_navigation::TabIndex;
 

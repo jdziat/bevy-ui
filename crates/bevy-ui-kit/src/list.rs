@@ -426,6 +426,11 @@ fn sync_row_tab_stops(
     }
 }
 
+/// Lists, tree rows and table body rows take arrow-key navigation; the table header does not.
+fn is_navigable_row(geometry: &ListGeometry) -> bool {
+    !matches!(geometry, ListGeometry::TableHeader)
+}
+
 fn on_list_key(
     mut event: On<bevy::input_focus::FocusedInput<bevy::input::keyboard::KeyboardInput>>,
     mut focus: ResMut<bevy::input_focus::InputFocus>,
@@ -453,18 +458,23 @@ fn on_list_key(
     ) {
         return;
     }
-    let Ok((_, current, ListGeometry::List, ..)) = rows.get(event.focused_entity) else {
+    let Ok((_, current, geometry, ..)) = rows.get(event.focused_entity) else {
         return;
     };
+    if !is_navigable_row(geometry) {
+        return;
+    }
     let Ok(siblings) = children.get(current.owner) else {
         return;
     };
     event.propagate(false);
     let eligible = siblings.iter().filter_map(|entity| {
-        let (entity, row, ListGeometry::List, node, false, visibility) = rows.get(entity).ok()?
-        else {
+        let (entity, row, geometry, node, false, visibility) = rows.get(entity).ok()? else {
             return None;
         };
+        if !is_navigable_row(geometry) {
+            return None;
+        }
         (node.display != Display::None && visibility.is_none_or(|visibility| visibility.get()))
             .then_some((row.index, entity))
     });
