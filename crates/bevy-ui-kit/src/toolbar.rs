@@ -590,9 +590,11 @@ fn title_inset(left_edge: f32, right_edge: f32, width: f32) -> f32 {
 // Balance the space taken up by the two clusters without shifting the title.
 // Clip the title rather than shifting it into an occupied cluster at narrow widths.
 fn layout_title(
+    mut commands: Commands,
     bars: Query<(&ComputedNode, &UiGlobalTransform, &Children), With<ToolbarBarRoot>>,
     sides: Query<(&ComputedNode, &UiGlobalTransform), With<ToolbarSide>>,
     mut titles: Query<&mut Node, With<ToolbarTitle>>,
+    title_actions: Query<(Entity, &ChildOf, Has<TabIndex>), With<ToolbarActionBinding>>,
 ) {
     for (bounds, root, children) in &bars {
         let w = bounds.size().x;
@@ -619,6 +621,35 @@ fn layout_title(
             {
                 title.left = inset;
                 title.right = inset;
+            }
+        }
+        // A title clipped to no width is not reachable: drop the Tab stop from its actions, and
+        // restore it once there is room again, so keyboard focus never lands on invisible controls.
+        let room = (w * bounds.inverse_scale_factor())
+            - 2.0
+                * title_inset(
+                    left_edge * bounds.inverse_scale_factor(),
+                    right_edge * bounds.inverse_scale_factor(),
+                    w * bounds.inverse_scale_factor(),
+                );
+        let title_visible = room > 0.0;
+        for child in children.iter() {
+            if titles.get(child).is_err() {
+                continue;
+            }
+            for (action, parent, has_stop) in &title_actions {
+                if parent.parent() != child {
+                    continue;
+                }
+                match (title_visible, has_stop) {
+                    (true, false) => {
+                        commands.entity(action).insert(TabIndex(0));
+                    }
+                    (false, true) => {
+                        commands.entity(action).remove::<TabIndex>();
+                    }
+                    _ => {}
+                }
             }
         }
     }
