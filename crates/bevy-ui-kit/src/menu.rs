@@ -2,7 +2,7 @@
 
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{KeyCode, KeyboardInput};
-use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
 use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -129,6 +129,8 @@ impl UiMenu {
             MenuRoot,
             GlobalZIndex(320),
             FocusTrap::modal(previous_focus),
+            // A modal Tab group: Tab and Shift-Tab stay among the menu's rows, never the page behind it.
+            TabGroup::modal(),
             ax_node(accesskit::Role::Menu, &self.label),
             crate::motion::OverlayMotion::new(crate::motion::OverlayKind::Anchored),
             bevy::ui::UiTransform::IDENTITY,
