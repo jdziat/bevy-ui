@@ -3,6 +3,7 @@
 //! Displays grouped shortcuts with styled OS keycap pills (`Kbd`), live filtering via
 //! [`UiTextField::search`], and click-outside or Escape dismissal.
 
+use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::picking::events::{Click, Pointer};
 use bevy::prelude::*;
@@ -119,6 +120,7 @@ impl UiKeySheet {
             GlobalZIndex(310),
             KeySheetRoot,
             FocusTrap::modal(previous_focus),
+            TabGroup::modal(),
             ax_node(accesskit::Role::Dialog, &self.title),
         ));
         let sheet_id = root_cmd.id();

@@ -1,5 +1,6 @@
 //! Slide-over Sheet / modal drawer with header, close button, scrollable body, and FocusTrap.
 
+use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::prelude::*;
 use bevy::ui::UiTransform;
 
@@ -68,6 +69,7 @@ impl UiSheet {
             SheetRoot,
             OverlayMotion::new(OverlayKind::Sheet),
             FocusTrap::modal(previous_focus),
+            TabGroup::modal(),
             ax_node(accesskit::Role::Dialog, &self.title),
         ));
         let sheet = root_cmd.id();
@@ -170,7 +172,8 @@ fn request_close(commands: &mut Commands, entity: Entity) {
             if let Ok(mut overlay) = world.get_entity_mut(entity) {
                 overlay
                     .insert((Visibility::Hidden, ClosedSheet))
-                    .remove::<FocusTrap>();
+                    .remove::<FocusTrap>()
+                    .remove::<TabGroup>();
             }
             world.trigger(SheetClosed { entity });
         }
@@ -186,7 +189,8 @@ fn finish_sheet_close(
             commands
                 .entity(entity)
                 .insert((Visibility::Hidden, ClosedSheet))
-                .remove::<FocusTrap>();
+                .remove::<FocusTrap>()
+                .remove::<TabGroup>();
             commands.trigger(SheetClosed { entity });
         }
     }

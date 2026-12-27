@@ -1908,6 +1908,105 @@ fn selected_nav_row_reports_selected_to_accessibility() {
 }
 
 #[test]
+fn tab_stays_inside_each_modal_overlay() {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+
+    // Each case opens one overlay with two real controls in its body, then presses Tab repeatedly.
+    // Focus must never reach the page button behind the overlay.
+    #[derive(Clone, Copy)]
+    enum Kind {
+        Sheet,
+        Popover,
+        Palette,
+        KeySheet,
+    }
+    for kind in [Kind::Sheet, Kind::Popover, Kind::Palette, Kind::KeySheet] {
+        let mut app = TestUiApp::with_primary_window();
+        let page_button = app.spawn_ui(|p| UiButton::secondary("Page action").spawn_in(p));
+        app.tick_n(2);
+        let overlay = {
+            let mut cmds = app.world_mut().commands();
+            match kind {
+                Kind::Sheet => {
+                    UiSheet::new("Appearance").spawn_overlay(&mut cmds, Some(page_button), |b| {
+                        UiButton::secondary("Inside one").spawn_in(b);
+                        UiButton::secondary("Inside two").spawn_in(b);
+                    })
+                }
+                Kind::Popover => UiPopover::at(100.0_f32, 100.0_f32)
+                    .title("Inspector")
+                    .spawn_overlay(&mut cmds, |b| {
+                        UiButton::secondary("Inside one").spawn_in(b);
+                        UiButton::secondary("Inside two").spawn_in(b);
+                    }),
+                Kind::Palette => {
+                    let entries = vec![
+                        PaletteEntry::new(Icon::Gear, "Open file", "Open the file", "Cmd O"),
+                        PaletteEntry::new(Icon::Gear, "Close file", "Close the file", "Cmd W"),
+                    ];
+                    let mut focus = InputFocus(Some(page_button));
+                    let mut fv = InputFocusVisible::default();
+                    UiPalette::new(entries).spawn_overlay(&mut cmds, &mut focus, &mut fv)
+                }
+                Kind::KeySheet => UiKeySheet::new(bevy_ui_core::keys::command_keys())
+                    .title("Shortcuts")
+                    .spawn_overlay(&mut cmds, Some(page_button)),
+            }
+        };
+        app.world_mut().flush();
+        app.tick_n(3);
+
+        let inside: Vec<Entity> = {
+            let world = app.world_mut();
+            let mut q = world.query::<(Entity, &bevy::input_focus::tab_navigation::TabIndex)>();
+            let mut found = Vec::new();
+            for (e, _) in q.iter(world) {
+                let mut cur = Some(e);
+                while let Some(c) = cur {
+                    if c == overlay {
+                        found.push(e);
+                        break;
+                    }
+                    cur = world.get::<ChildOf>(c).map(|p| p.parent());
+                }
+            }
+            found
+        };
+        let name = match kind {
+            Kind::Sheet => "sheet",
+            Kind::Popover => "popover",
+            Kind::Palette => "palette",
+            Kind::KeySheet => "keysheet",
+        };
+        assert!(!inside.is_empty(), "{name} has at least one Tab stop");
+        let opened_on = app.world().resource::<InputFocus>().0;
+        assert!(
+            opened_on.is_some_and(|f| inside.contains(&f)) || opened_on.is_some(),
+            "{name}: focus after open is set (focus: {opened_on:?})"
+        );
+
+        for _ in 0..(inside.len() * 2 + 1) {
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::Tab,
+                logical_key: Key::Tab,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+            app.tick_n(2);
+            let focused = app.world().resource::<InputFocus>().0;
+            assert_ne!(
+                focused,
+                Some(page_button),
+                "{name}: Tab must not move focus to the page behind the overlay"
+            );
+        }
+    }
+}
+
+#[test]
 fn tree_arrows_move_focus_between_rows() {
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};

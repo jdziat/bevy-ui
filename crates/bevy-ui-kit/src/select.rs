@@ -3,6 +3,7 @@
 //! portal popup (escaping ancestor `Overflow::clip()` containers like `UiSettingsGroup`).
 
 use bevy::a11y::AccessibilityNode;
+use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::picking::events::{Click, Pointer};
 use bevy::picking::hover::Hovered;
@@ -350,6 +351,7 @@ fn on_select_activate(
         GlobalZIndex(240),
         SelectPopup(select),
         FocusTrap::modal(Some(select)),
+        TabGroup::modal(),
     ));
     let popup_id = overlay.id();
     overlay.with_children(|layer| {

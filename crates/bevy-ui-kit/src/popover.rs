@@ -2,6 +2,7 @@
 //! Escape dismissal via [`FocusTrap`], viewport clamping, OS-native `SurfaceKind::Popover` chrome,
 //! and [`PopoverClosed`] event.
 
+use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::picking::events::{Click, Pointer};
 use bevy::prelude::*;
 use bevy::ui::GlobalZIndex;
@@ -109,6 +110,7 @@ impl UiPopover {
             GlobalZIndex(260),
             PopoverRoot,
             FocusTrap::modal(None),
+            TabGroup::modal(),
             ax_node(
                 accesskit::Role::Dialog,
                 self.title.as_deref().unwrap_or("Popover"),

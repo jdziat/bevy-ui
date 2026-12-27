@@ -3,6 +3,7 @@
 
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
+use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -142,6 +143,7 @@ impl UiPalette {
             GlobalZIndex(350),
             BackgroundColor(Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.42_f32)),
             FocusTrap::modal(prev),
+            TabGroup::modal(),
             ax_node(accesskit::Role::Dialog, "Command Palette"),
         ));
         let palette = root_cmd.id();
