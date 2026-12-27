@@ -513,7 +513,7 @@ fn sync_select_visuals(
         (Without<SelectChevronBadge>, Without<SelectOptionRow>),
     >,
     mut badges: Query<
-        (Ref<SelectChevronBadge>, &mut BackgroundColor),
+        (Ref<SelectChevronBadge>, &mut BackgroundColor, &mut Node),
         (Without<UiSelectState>, Without<SelectOptionRow>),
     >,
     mut chevron_icons: Query<(Ref<SelectChevronIcon>, &mut TextRole), Without<SelectOptionInk>>,
@@ -528,11 +528,39 @@ fn sync_select_visuals(
     let dark = t.scheme != Scheme::Light;
     let m = controls::control_metrics(t, theme.look.text_scale, Size::Regular);
 
+    let mac = t.is_macos_family();
+    let text_scale = if theme.look.text_scale.is_finite() {
+        theme.look.text_scale.clamp(0.8, 2.0)
+    } else {
+        1.0
+    };
+
     for (st, hovered, mut bg, mut border, mut node, shadow, mut ax) in &mut selects {
         if !theme_changed && !active_changed && !st.is_changed() && !hovered.is_changed() {
             continue;
         }
-        let mh = Val::Px(m.height);
+        // NSPopUpButton regular intrinsic height (AppKit 26.5), not the push-button height.
+        let mh = Val::Px(if mac {
+            (24.0 * text_scale).round().max(24.0)
+        } else {
+            m.height
+        });
+        let pad = if mac {
+            UiRect {
+                left: Val::Px(11.0), // 12 pt title inset including the border
+                right: Val::Px(3.0), // 4 pt badge inset including the border
+                ..UiRect::ZERO
+            }
+        } else {
+            UiRect::axes(Val::Px(10.0), Val::Px(4.0))
+        };
+        if node.padding != pad {
+            node.padding = pad;
+        }
+        let gap = Val::Px(if mac { 6.0 } else { 8.0 });
+        if node.column_gap != gap {
+            node.column_gap = gap;
+        }
         if node.min_height != mh {
             node.min_height = mh;
         }
@@ -607,15 +635,6 @@ fn sync_select_visuals(
             if node.border_radius != rad {
                 node.border_radius = rad;
             }
-            let pad = UiRect {
-                left: Val::Px(10.0_f32),
-                right: Val::Px(4.0_f32),
-                top: Val::Px(3.0_f32),
-                bottom: Val::Px(3.0_f32),
-            };
-            if node.padding != pad {
-                node.padding = pad;
-            }
             let b = UiRect::all(Val::Px(1.0_f32));
             if node.border != b {
                 node.border = b;
@@ -685,11 +704,20 @@ fn sync_select_visuals(
             ax.set_expanded(st.open);
         }
     }
-    for (badge, mut bbg) in &mut badges {
+    for (badge, mut bbg, mut node) in &mut badges {
         if !theme_changed && !active_changed && !badge.is_changed() {
             continue;
         }
-        bbg.0 = if t.is_macos_family() {
+        let size = Val::Px(if mac { 16.0 } else { 18.0 });
+        if node.width != size || node.height != size {
+            node.width = size;
+            node.height = size;
+        }
+        let shrink = if mac { 0.0 } else { 1.0 };
+        if node.flex_shrink != shrink {
+            node.flex_shrink = shrink;
+        }
+        bbg.0 = if mac {
             if is_active {
                 rgb(t.accent)
             } else {

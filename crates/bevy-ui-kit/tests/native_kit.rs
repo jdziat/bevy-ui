@@ -1846,3 +1846,41 @@ fn macos_control_spacing_keeps_labels_centered_and_buttons_at_pointer_size() {
     );
     assert_eq!(node(checkbox).column_gap, Val::Px(8.0));
 }
+
+#[test]
+fn macos_select_trigger_uses_regular_popup_button_geometry() {
+    let mut app = TestUiApp::new();
+    app.set_theme(UiTheme::from_look(
+        Look::resolve(
+            &LookSettings {
+                skin: SkinChoice::Fixed(Skin::MacOs),
+                theme: ThemeChoice::Fixed(Theme::Dark),
+                ..default()
+            },
+            &SystemPrefs::default(),
+            &ThemeSet::default(),
+            Skin::MacOs,
+        ),
+        LookKnobs::default(),
+    ));
+    let trigger = app.spawn_ui(|p| UiSelect::new("Theme", ["Dark"], 0).spawn_in(p));
+    let node = app.world().get::<Node>(trigger).unwrap();
+    assert_eq!(node.min_height, Val::Px(24.0));
+    // The hairline is inside the box; the title starts 12 points from its outer edge.
+    assert_eq!(node.border, UiRect::all(Val::Px(1.0)));
+    assert_eq!(
+        node.padding,
+        UiRect {
+            left: Val::Px(11.0),
+            right: Val::Px(3.0),
+            top: Val::ZERO,
+            bottom: Val::ZERO
+        }
+    );
+    assert_eq!(node.column_gap, Val::Px(6.0));
+    let children = app.world().get::<Children>(trigger).unwrap();
+    let badge = app.world().get::<Node>(children[1]).unwrap();
+    assert_eq!((badge.width, badge.height), (Val::Px(16.0), Val::Px(16.0)));
+    assert_eq!(badge.align_items, AlignItems::Center);
+    assert_eq!(badge.justify_content, JustifyContent::Center);
+}
