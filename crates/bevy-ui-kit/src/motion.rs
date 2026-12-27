@@ -311,13 +311,17 @@ impl Plugin for MotionPlugin {
     }
 }
 
+pub(crate) fn frame_secs(time: Option<&Time<Real>>) -> f32 {
+    time.map_or(0.016, Time::delta_secs)
+}
+
 pub(crate) fn tick_transitions(
     time: Option<Res<Time<Real>>>,
     theme: Res<crate::theme::UiTheme>,
     mut active: ResMut<ActiveTransitions>,
     mut q: Query<&mut UiTransition>,
 ) {
-    let dt = time.map_or(0.016_f32, |t| t.delta_secs());
+    let dt = frame_secs(time.as_deref());
     let reduced = theme.reduced_motion();
     let mut any = false;
     for mut tr in &mut q {

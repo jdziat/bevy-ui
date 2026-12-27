@@ -8,7 +8,11 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::{BorderRadius, BoxShadow, Checked, InteractionDisabled, Pressed, ShadowStyle};
 use bevy::ui_widgets::Button as CoreButton;
-use bevy_ui_core::tokens::{Rgb, Scheme, Tokens};
+use bevy_ui_core::tokens::{Rgb, Scheme, Tokens, macos_motion as mac};
+
+use crate::motion::{
+    ActiveTransitions, Ease, MotionTickSet, UiTransition, frame_secs, tick_transitions,
+};
 
 use crate::a11y::ax_button;
 use crate::controls::{self, Size, fg_wash, windows_control_edge};
@@ -631,6 +635,65 @@ pub struct UiButtonStyle {
     pub preview: Option<PreviewState>,
 }
 
+#[derive(Component)]
+struct ButtonFades {
+    hover: UiTransition,
+    press: UiTransition,
+    initialized: bool,
+}
+
+impl Default for ButtonFades {
+    fn default() -> Self {
+        Self {
+            hover: UiTransition::new(0.0, mac::HOVER_MS).with_ease(Ease::MacOut),
+            press: UiTransition::new(0.0, mac::PRESS_MS).with_ease(Ease::MacOut),
+            initialized: false,
+        }
+    }
+}
+
+fn tick_button_fades(
+    time: Option<Res<Time<Real>>>,
+    theme: Res<UiTheme>,
+    mut active: ResMut<ActiveTransitions>,
+    mut buttons: Query<(
+        &mut ButtonFades,
+        &UiButtonStyle,
+        &Hovered,
+        Has<Pressed>,
+        Has<InteractionDisabled>,
+    )>,
+) {
+    let dt = frame_secs(time.as_deref());
+    for (fades, style, hovered, pressed, disabled) in &mut buttons {
+        let snap = !fades.initialized
+            || theme.reduced_motion()
+            || !theme.tokens().is_macos_family()
+            || style.preview.is_some()
+            || disabled;
+        let targets = (
+            f32::from(hovered.get() && !disabled),
+            f32::from(pressed && !disabled),
+        );
+        if fades.initialized
+            && !fades.hover.is_animating()
+            && !fades.press.is_animating()
+            && (fades.hover.target, fades.press.target) == targets
+        {
+            continue;
+        }
+        let fades = fades.into_inner();
+        fades.initialized = true;
+        fades.hover.target = targets.0;
+        fades.press.target = targets.1;
+        fades.hover.duration_ms = theme.knobs.hover_ms;
+        fades.press.duration_ms = theme.knobs.press_ms;
+        fades.hover.step(dt, snap);
+        fades.press.step(dt, snap);
+        active.0 |= fades.hover.is_animating() || fades.press.is_animating();
+    }
+}
+
 #[derive(Component, Clone, Copy, Debug)]
 struct ButtonContentInk(Entity);
 
@@ -818,6 +881,7 @@ impl UiButton {
             BackgroundColor::default(),
             BorderColor::default(),
             BoxShadow::default(),
+            ButtonFades::default(),
             UiButtonStyle {
                 kind: self.kind,
                 size: self.size,
@@ -928,7 +992,13 @@ pub struct ButtonStylePlugin;
 
 impl Plugin for ButtonStylePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, sync_button_styles.in_set(crate::UiStyleSet));
+        app.add_systems(
+            Update,
+            tick_button_fades
+                .after(tick_transitions)
+                .in_set(MotionTickSet),
+        )
+        .add_systems(PostUpdate, sync_button_styles.in_set(crate::UiStyleSet));
     }
 }
 
@@ -936,6 +1006,7 @@ type ButtonQueryItem<'a> = (
     Entity,
     Ref<'a, UiButtonStyle>,
     Ref<'a, Hovered>,
+    Option<Ref<'a, ButtonFades>>,
     Has<Pressed>,
     Has<InteractionDisabled>,
     Has<Checked>,
@@ -977,6 +1048,7 @@ fn sync_button_styles(
         _entity,
         style,
         hovered,
+        fades,
         pressed,
         disabled,
         checked,
@@ -987,7 +1059,11 @@ fn sync_button_styles(
         ring,
     ) in &mut q
     {
-        if !global_dirty && !style.is_changed() && !hovered.is_changed() {
+        if !global_dirty
+            && !style.is_changed()
+            && !hovered.is_changed()
+            && !fades.as_ref().is_some_and(|f| f.is_changed())
+        {
             continue;
         }
         let m = controls::control_metrics(t, text_scale, style.size.to_control_size());
@@ -1047,8 +1123,53 @@ fn sync_button_styles(
             checked || style.checked,
             is_active,
         );
-        bg.0 = vis.fill;
-        *border = BorderColor::all(vis.stroke);
+        let (fill, stroke) = if let Some(ref fades) = fades
+            && t.is_macos_family()
+            && style.preview.is_none()
+            && !eff_disabled
+            && fades.initialized
+        {
+            let state = |h, p| {
+                resolve_button_visuals_with_active(
+                    t,
+                    style.kind,
+                    h,
+                    p,
+                    false,
+                    checked || style.checked,
+                    is_active,
+                )
+            };
+            let rest = state(false, false);
+            let hover = state(true, false);
+            let press = state(true, true);
+            let mix = |a: Color, b: Color, c: Color| {
+                let interpolate = |a: Color, b: Color, p| {
+                    // A transparent wash has the RGB of its visible endpoint, not black.
+                    let (mut a, mut b) = (a.to_srgba(), b.to_srgba());
+                    if a.alpha == 0.0 {
+                        a = Srgba::new(b.red, b.green, b.blue, 0.0);
+                    }
+                    if b.alpha == 0.0 {
+                        b = Srgba::new(a.red, a.green, a.blue, 0.0);
+                    }
+                    Color::from(a.mix(&b, p))
+                };
+                interpolate(
+                    interpolate(a, b, fades.hover.value()),
+                    c,
+                    fades.press.value(),
+                )
+            };
+            (
+                mix(rest.fill, hover.fill, press.fill),
+                mix(rest.stroke, hover.stroke, press.stroke),
+            )
+        } else {
+            (vis.fill, vis.stroke)
+        };
+        bg.0 = fill;
+        *border = BorderColor::all(stroke);
         let b = if vis.has_border {
             UiRect::all(Val::Px(1.0_f32))
         } else {
@@ -1058,17 +1179,22 @@ fn sync_button_styles(
             node.border = b;
         }
         if let Some(mut sh) = shadow {
-            let want_shadow = if t.is_macos_family()
-                && !eff_disabled
-                && !eff_press
-                && style.kind != Kind::Ghost
-            {
+            let want_shadow = if t.is_macos_family() && !eff_disabled && style.kind != Kind::Ghost {
                 BoxShadow(vec![ShadowStyle {
                     color: Color::srgba(
                         0.0_f32,
                         0.0_f32,
                         0.0_f32,
-                        if dark { 0.28_f32 } else { 0.13_f32 },
+                        (if dark { 0.28_f32 } else { 0.13_f32 })
+                            * (1.0
+                                - if style.preview.is_none() {
+                                    fades
+                                        .as_ref()
+                                        .filter(|f| f.initialized)
+                                        .map_or(f32::from(eff_press), |f| f.press.value())
+                                } else {
+                                    f32::from(eff_press)
+                                }),
                     ),
                     x_offset: Val::Px(0.0_f32),
                     y_offset: Val::Px(0.75_f32),
@@ -1090,7 +1216,7 @@ fn sync_button_styles(
     }
 
     for (ink_ref, mut role) in &mut inks {
-        if let Ok((_, style, hovered, pressed, disabled, checked, ..)) = q.get(ink_ref.0) {
+        if let Ok((_, style, hovered, _, pressed, disabled, checked, ..)) = q.get(ink_ref.0) {
             if !global_dirty
                 && !ink_ref.is_changed()
                 && !style.is_changed()
