@@ -63,6 +63,26 @@ pub mod type_scale {
     pub const ALL: [f32; 6] = [MICRO, CAPTION, BODY, TITLE, HEADING, DISPLAY];
 }
 
+/// Logical-point spacing and control geometry for the AppKit-style skin.
+pub mod macos_spacing {
+    pub const TIGHT: f32 = 4.0;
+    pub const STEP: f32 = 8.0;
+    pub const WINDOW_INSET: f32 = 12.0;
+    pub const GROUP_GAP: f32 = 20.0;
+    pub const PREFERENCES_INSET: f32 = 20.0;
+    /// The kit keeps compact push buttons at the same 24 pt pointer floor as regular buttons.
+    pub const BUTTON_REGULAR: f32 = 24.0;
+    pub const BUTTON_LARGE: f32 = 28.0;
+    pub const BUTTON_PAD_COMPACT: f32 = 10.0;
+    pub const BUTTON_PAD_REGULAR: f32 = 12.0;
+    pub const BUTTON_PAD_LARGE: f32 = 16.0;
+    pub const FIELD_REGULAR: f32 = 24.0;
+    pub const FIELD_PAD_Y: f32 = 2.0;
+    pub const CHOICE_INDICATOR: f32 = 14.0;
+    pub const TABLE_ROW: f32 = 24.0;
+    pub const TABLE_HEADER: f32 = 24.0;
+}
+
 /// The monospace stack, first choice first.
 pub const MONO_STACK: [&str; 5] = [
     "JetBrains Mono",

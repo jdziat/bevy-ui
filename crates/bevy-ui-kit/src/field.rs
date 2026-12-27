@@ -15,6 +15,7 @@ use bevy::ui::{BorderRadius, InteractionDisabled};
 use bevy::ui_widgets::{Activate, Button as CoreButton, ValueChange};
 use bevy::window::Ime;
 use bevy_ui_core::tokens::Scheme;
+use bevy_ui_core::tokens::macos_spacing as mac;
 
 use crate::a11y::{ax_button, ax_text_input};
 use crate::controls::{self, Size, fg_wash, windows_control_edge};
@@ -963,10 +964,28 @@ fn sync_field_visuals(
         }
         let is_focused = focus.0 == Some(entity);
         if !st.multiline {
-            let mh = Val::Px(m.height);
+            let height = if t.is_macos_family() {
+                theme.scaled_px(mac::FIELD_REGULAR).max(mac::FIELD_REGULAR)
+            } else {
+                m.height
+            };
+            let mh = Val::Px(height);
             if node.min_height != mh {
                 node.min_height = mh;
             }
+        }
+
+        let (pad_x, pad_y, gap) = if t.is_macos_family() && !st.multiline {
+            (mac::STEP, mac::FIELD_PAD_Y, mac::TIGHT)
+        } else {
+            (10.0, 5.0, 7.0)
+        };
+        let padding = UiRect::axes(Val::Px(pad_x), Val::Px(pad_y));
+        if node.padding != padding {
+            node.padding = padding;
+        }
+        if node.column_gap != Val::Px(gap) {
+            node.column_gap = Val::Px(gap);
         }
 
         if t.gnome_flat {

@@ -11,6 +11,7 @@ use bevy::ui_widgets::{
     Activate, Button as CoreButton, Checkbox as CoreCheckbox, RadioButton as CoreRadioButton,
     RadioGroup as CoreRadioGroup, ValueChange,
 };
+use bevy_ui_core::tokens::macos_spacing as mac;
 use bevy_ui_core::tokens::{Rgb, Scheme, Tokens};
 
 use crate::a11y::{ax_button, ax_checkbox, ax_switch};
@@ -738,7 +739,14 @@ fn sync_checkbox_styles(
     mut removed_checked: RemovedComponents<Checked>,
     added_disabled: Query<(), Added<InteractionDisabled>>,
     mut removed_disabled: RemovedComponents<InteractionDisabled>,
-    parents: Query<ToggleParentQuery<'_>, CheckboxOrRadioFilter>,
+    mut parents: Query<
+        (ToggleParentQuery<'_>, &mut Node),
+        (
+            CheckboxOrRadioFilter,
+            Without<UiCheckboxBox>,
+            Without<UiCheckboxMark>,
+        ),
+    >,
     mut boxes: Query<CheckboxBoxQuery<'_>>,
     mut marks: Query<&mut Visibility, With<UiCheckboxMark>>,
 ) {
@@ -753,18 +761,24 @@ fn sync_checkbox_styles(
     let t = theme.tokens();
     let dark = t.scheme != Scheme::Light;
     let box_px = if t.is_macos_family() {
-        16.0_f32
+        mac::CHOICE_INDICATOR
     } else {
         20.0_f32
     };
     let box_r = if t.gnome_flat { 6.0_f32 } else { 4.0_f32 };
 
     for (parent, children, cb, mut bg, mut border, mut node) in &mut boxes {
-        let Ok((checked, hovered, _pressed, disabled)) = parents.get(parent.parent()) else {
+        let Ok(((checked, hovered, _pressed, disabled), mut root)) =
+            parents.get_mut(parent.parent())
+        else {
             continue;
         };
         if !global_dirty && !cb.is_changed() && !hovered.is_changed() {
             continue;
+        }
+        let gap = Val::Px(if t.is_macos_family() { mac::TIGHT } else { 8.0 });
+        if root.column_gap != gap {
+            root.column_gap = gap;
         }
         if node.width != Val::Px(box_px) {
             node.width = Val::Px(box_px);

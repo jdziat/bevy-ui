@@ -1436,7 +1436,8 @@ fn macos_secondary_buttons_use_crisp_appkit_bevels_in_light_and_dark() {
         1.0_f32,
         bevy_ui_kit::controls::Size::Regular,
     );
-    assert_eq!(m_light.height, 26.0_f32);
+    // Use AppKit regular density, keeping the 24 pt pointer target.
+    assert_eq!(m_light.height, 24.0_f32);
     assert_eq!(m_light.corner(), 6.0_f32);
 }
 
@@ -1780,4 +1781,68 @@ fn enter_on_a_focused_menu_row_is_dispatched_to_the_row_and_chooses_it() {
         ["close".to_string()],
         "Enter on the focused row chooses that row's id exactly once"
     );
+}
+
+fn theme_for(skin: Skin, theme: Theme) -> UiTheme {
+    UiTheme::from_look(
+        Look::resolve(
+            &LookSettings {
+                skin: SkinChoice::Fixed(skin),
+                theme: ThemeChoice::Fixed(theme),
+                ..default()
+            },
+            &SystemPrefs::default(),
+            &ThemeSet::default(),
+            skin,
+        ),
+        LookKnobs::default(),
+    )
+}
+
+#[test]
+fn macos_control_spacing_keeps_labels_centered_and_buttons_at_pointer_size() {
+    let mut app = TestUiApp::new();
+    let (regular, large, field, checkbox, radio) = app.spawn_ui(|p| {
+        (
+            UiButton::secondary("Apply").icon(Icon::Check).spawn_in(p),
+            UiButton::secondary("Apply all")
+                .size(ControlSize::Large)
+                .spawn_in(p),
+            UiTextField::new("Name").spawn_in(p),
+            UiToggle::checkbox("Enabled", false).spawn_in(p),
+            UiRadioGroup::new("Choice", ["First"], 0).spawn_in(p),
+        )
+    });
+    for variant in [Theme::Light, Theme::LiquidGlassDark] {
+        app.set_theme(theme_for(Skin::MacOs, variant));
+        let node = |id| app.world().get::<Node>(id).unwrap();
+        let child = |id| app.world().get::<Children>(id).unwrap()[0];
+        assert_eq!(node(regular).height, Val::Px(24.0));
+        assert_eq!(node(regular).min_height, Val::Px(24.0));
+        assert_eq!(node(regular).padding.left, Val::Px(12.0));
+        assert_eq!(node(regular).column_gap, Val::Px(4.0));
+        assert_eq!(node(large).height, Val::Px(28.0));
+        assert_eq!(node(field).min_height, Val::Px(24.0));
+        assert_eq!(
+            node(field).padding,
+            UiRect::axes(Val::Px(8.0), Val::Px(2.0))
+        );
+        for control in [checkbox, child(radio)] {
+            assert_eq!(node(control).column_gap, Val::Px(4.0));
+            assert_eq!(node(child(control)).width, Val::Px(14.0));
+            assert_eq!(node(child(control)).height, Val::Px(14.0));
+        }
+        for control in [regular, field, checkbox, child(radio)] {
+            assert_eq!(node(control).align_items, AlignItems::Center);
+        }
+    }
+    app.set_theme(theme_for(Skin::Windows, Theme::Light));
+    let node = |id| app.world().get::<Node>(id).unwrap();
+    assert_eq!(node(regular).height, Val::Px(32.0));
+    assert_eq!(node(field).min_height, Val::Px(32.0));
+    assert_eq!(
+        node(field).padding,
+        UiRect::axes(Val::Px(10.0), Val::Px(5.0))
+    );
+    assert_eq!(node(checkbox).column_gap, Val::Px(8.0));
 }

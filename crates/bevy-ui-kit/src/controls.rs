@@ -2,7 +2,7 @@
 //! ported from manta-ray's `controls.rs` (`docs/design/bevy/controls.md`).
 //!
 //! One single source of truth per OS family:
-//! - **macOS (Liquid Glass & Solid)**: capsule geometry (Compact 22, Regular 28, Large 32, radius = h/2),
+//! - **macOS (Liquid Glass & Solid)**: AppKit sizes (24 pt target floor, Regular 24, Large 28), capsule radius in Glass,
 //!   thin single-weight icons, grouped capsule cluster bars without dividers.
 //! - **GNOME 48 (Adwaita)**: 34 Regular / 42 Large, radius 9 (flat) / 6 (glass), borderless fg washes.
 //! - **Windows 11 (Fluent 2)**: 32 Regular / 40 Large, radius 4, crisp bevel hairline.
@@ -13,7 +13,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::BorderRadius;
 use bevy::ui_widgets::{Activate, Button as CoreButton};
-use bevy_ui_core::tokens::{Rgb, Scheme, Tokens};
+use bevy_ui_core::tokens::{Rgb, Scheme, Tokens, macos_spacing as mac};
 
 use crate::a11y::ax_button;
 use crate::focus::FocusRing;
@@ -96,39 +96,24 @@ pub fn control_metrics(t: &Tokens, text_scale: f32, size: Size) -> ControlMetric
     };
 
     if t.is_macos_family() {
-        if t.glass_material {
-            let (h, pad_x) = match size {
-                Size::Compact => (24.0_f32, 10.0_f32),
-                Size::Regular => (28.0_f32, 14.0_f32),
-                Size::Large => (32.0_f32, 16.0_f32),
-            };
-            return ControlMetrics {
-                size,
-                height: (h * k).round().max(24.0_f32),
-                pad_x,
-                icon_px,
-                icon_gap: ICON_GAP,
-                radius: RadiusRule::Capsule,
-                cell_w,
-                gap: CONTROL_GAP,
-            };
-        }
-        // Standard AppKit NSButton geometry: crisp 26 px Regular / 30 px Large push buttons
-        // with continuous 6 px corner radius (not chubby oversized pills).
         let (h, pad_x) = match size {
-            Size::Compact => (24.0_f32, 10.0_f32),
-            Size::Regular => (26.0_f32, 12.0_f32),
-            Size::Large => (30.0_f32, 16.0_f32),
+            Size::Compact => (mac::BUTTON_REGULAR, mac::BUTTON_PAD_COMPACT),
+            Size::Regular => (mac::BUTTON_REGULAR, mac::BUTTON_PAD_REGULAR),
+            Size::Large => (mac::BUTTON_LARGE, mac::BUTTON_PAD_LARGE),
         };
         return ControlMetrics {
             size,
-            height: (h * k).round().max(24.0_f32),
+            height: (h * k).round().max(mac::BUTTON_REGULAR),
             pad_x,
             icon_px,
-            icon_gap: 6.0_f32,
-            radius: RadiusRule::Fixed(6.0_f32),
+            icon_gap: mac::TIGHT,
+            radius: if t.glass_material {
+                RadiusRule::Capsule
+            } else {
+                RadiusRule::Fixed(6.0_f32)
+            },
             cell_w,
-            gap: CONTROL_GAP,
+            gap: mac::STEP,
         };
     }
     if t.gnome_flat {
