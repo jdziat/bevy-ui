@@ -2252,6 +2252,43 @@ fn clicking_an_unselected_row_keeps_focus_on_it() {
 }
 
 #[test]
+fn opening_a_menu_skips_its_disabled_first_row() {
+    let mut app = TestUiApp::with_primary_window();
+    let page_button = app.spawn_ui(|p| UiButton::secondary("Page action").spawn_in(p));
+    app.tick_n(2);
+
+    let menu = {
+        let mut cmds = app.world_mut().commands();
+        UiMenu::new(
+            "Actions",
+            Vec2::new(40.0, 40.0),
+            vec![
+                MenuItem::Action {
+                    id: "open".into(),
+                    label: "Open".into(),
+                    icon: None,
+                    shortcut: None,
+                    checked: false,
+                    disabled: true,
+                },
+                MenuItem::action("close", "Close"),
+            ],
+        )
+        .spawn_overlay(&mut cmds, Some(page_button))
+    };
+    app.world_mut().flush();
+    app.tick_n(3);
+
+    let close = app.find_a11y(Role::Button, "Close").expect("Close row");
+    assert_eq!(
+        app.world().resource::<InputFocus>().0,
+        Some(close),
+        "opening the menu focuses its first enabled row, not the disabled one"
+    );
+    let _ = menu;
+}
+
+#[test]
 fn tree_arrows_move_focus_between_rows() {
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};

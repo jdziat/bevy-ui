@@ -141,6 +141,7 @@ fn focus_new_modal_overlay(
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     focusable: Query<(), With<TabIndex>>,
+    disabled: Query<(), With<bevy::ui::InteractionDisabled>>,
     mut focus: ResMut<InputFocus>,
     mut focus_visible: ResMut<InputFocusVisible>,
 ) {
@@ -155,7 +156,8 @@ fn focus_new_modal_overlay(
         {
             continue;
         }
-        let Some(first) = first_focusable_descendant(overlay, &children, &focusable) else {
+        let Some(first) = first_focusable_descendant(overlay, &children, &focusable, &disabled)
+        else {
             continue;
         };
         focus.set(first);
@@ -179,13 +181,15 @@ fn first_focusable_descendant(
     root: Entity,
     children: &Query<&Children>,
     focusable: &Query<(), With<TabIndex>>,
+    disabled: &Query<(), With<bevy::ui::InteractionDisabled>>,
 ) -> Option<Entity> {
     let mut stack: Vec<Entity> = children
         .get(root)
         .map(|c| c.iter().rev().collect())
         .unwrap_or_default();
     while let Some(e) = stack.pop() {
-        if focusable.contains(e) {
+        // A disabled control can never act, so opening an overlay never lands focus on one.
+        if focusable.contains(e) && !disabled.contains(e) {
             return Some(e);
         }
         if let Ok(kids) = children.get(e) {
