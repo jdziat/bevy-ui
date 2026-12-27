@@ -10,7 +10,7 @@ use bevy::ui_widgets::Activate;
 
 use crate::a11y::ax_node;
 use crate::button::{Kind, UiButton};
-use crate::focus::{FocusTrap, FocusTrapEscape};
+use crate::focus::{FocusTrap, FocusTrapEscape, InitialFocus};
 use crate::theme::{SurfaceKind, TextRole, surface_node};
 use bevy::input_focus::tab_navigation::TabGroup;
 
@@ -149,6 +149,11 @@ impl UiDialog {
                                 confirm: false,
                             });
                             let ok_e = UiButton::new(confirm_kind, confirm_label).spawn_in(actions);
+                            // A normal confirmation opens on its confirm button, so Return confirms, as
+                            // the default button does in AppKit. A destructive one opens on Cancel.
+                            if confirm_kind == Kind::Primary {
+                                actions.commands().entity(ok_e).insert(InitialFocus);
+                            }
                             actions.commands().entity(ok_e).insert(DialogButton {
                                 dialog,
                                 confirm: true,

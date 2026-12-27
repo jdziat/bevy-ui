@@ -133,6 +133,11 @@ pub struct FocusTrapSet;
 /// Plugin managing visible two-tone focus rings and modal focus traps.
 pub struct FocusPlugin;
 
+/// Marks the control that takes focus when its modal overlay opens, when it is enabled. Without it an
+/// overlay focuses its first enabled control.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct InitialFocus;
+
 /// When a modal overlay (dialog, menu) opens, move keyboard focus to its first focusable control.
 /// A modal Tab group is skipped by Tab when focus sits outside it, so without this Tab cannot reach
 /// the overlay at all.
@@ -142,6 +147,7 @@ fn focus_new_modal_overlay(
     parents: Query<&ChildOf>,
     focusable: Query<(), With<TabIndex>>,
     disabled: Query<(), With<bevy::ui::InteractionDisabled>>,
+    preferred: Query<(), With<InitialFocus>>,
     mut focus: ResMut<InputFocus>,
     mut focus_visible: ResMut<InputFocusVisible>,
 ) {
@@ -156,7 +162,8 @@ fn focus_new_modal_overlay(
         {
             continue;
         }
-        let Some(first) = first_focusable_descendant(overlay, &children, &focusable, &disabled)
+        let Some(first) = preferred_descendant(overlay, &children, &preferred, &disabled)
+            .or_else(|| first_focusable_descendant(overlay, &children, &focusable, &disabled))
         else {
             continue;
         };
@@ -175,6 +182,28 @@ fn is_within(mut entity: Entity, root: Entity, parents: &Query<&ChildOf>) -> boo
             Err(_) => return false,
         }
     }
+}
+
+/// The first enabled `InitialFocus` control under `root`, if any.
+fn preferred_descendant(
+    root: Entity,
+    children: &Query<&Children>,
+    preferred: &Query<(), With<InitialFocus>>,
+    disabled: &Query<(), With<bevy::ui::InteractionDisabled>>,
+) -> Option<Entity> {
+    let mut stack: Vec<Entity> = children
+        .get(root)
+        .map(|c| c.iter().rev().collect())
+        .unwrap_or_default();
+    while let Some(e) = stack.pop() {
+        if preferred.contains(e) && !disabled.contains(e) {
+            return Some(e);
+        }
+        if let Ok(kids) = children.get(e) {
+            stack.extend(kids.iter().rev());
+        }
+    }
+    None
 }
 
 fn first_focusable_descendant(

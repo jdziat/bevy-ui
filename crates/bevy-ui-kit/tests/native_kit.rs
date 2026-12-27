@@ -2289,6 +2289,68 @@ fn opening_a_menu_skips_its_disabled_first_row() {
 }
 
 #[test]
+fn return_in_a_confirmation_dialog_confirms() {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+
+    let mut app = TestUiApp::with_primary_window();
+    // Reduced motion resolves the close at once, so the test does not wait on wall-clock animation.
+    app.set_theme(UiTheme::from_look(
+        Look::resolve(
+            &LookSettings {
+                skin: SkinChoice::Fixed(Skin::MacOs),
+                theme: ThemeChoice::Fixed(Theme::Dark),
+                reduced_motion: Some(true),
+                ..default()
+            },
+            &SystemPrefs::default(),
+            &ThemeSet::default(),
+            Skin::MacOs,
+        ),
+        LookKnobs::default(),
+    ));
+    let page_button = app.spawn_ui(|p| UiButton::secondary("Page action").spawn_in(p));
+    app.tick_n(2);
+
+    let confirmed = Arc::new(AtomicBool::new(false));
+    let cf = confirmed.clone();
+    let dialog = {
+        let mut cmds = app.world_mut().commands();
+        UiDialog::new("Save changes?", "Your edits will be kept.")
+            .confirm_label("Save")
+            .spawn_overlay(&mut cmds, Some(page_button))
+    };
+    app.world_mut().flush();
+    app.world_mut()
+        .entity_mut(dialog)
+        .observe(move |ev: On<DialogResolved>| {
+            cf.store(ev.confirmed, Ordering::SeqCst);
+        });
+    app.tick_n(3);
+
+    let save = app.find_a11y(Role::Button, "Save").expect("Save button");
+    assert_eq!(
+        app.world().resource::<InputFocus>().0,
+        Some(save),
+        "a normal confirmation opens on its confirm button"
+    );
+
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Enter,
+        logical_key: Key::Enter,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.tick_n(3);
+    assert!(
+        confirmed.load(Ordering::SeqCst),
+        "Return on a normal confirmation confirms"
+    );
+}
+
+#[test]
 fn tree_arrows_move_focus_between_rows() {
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};
