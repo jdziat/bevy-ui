@@ -13,6 +13,7 @@ use crate::a11y::{ax_button, ax_node};
 use crate::divider::UiDivider;
 use crate::focus::{FocusRing, FocusTrap, FocusTrapEscape};
 use crate::icons::{EM_SMALL, Icon, icon_node};
+use crate::popover::{MAC_MENU_ROW_HEIGHT, style_mac_menu_panel};
 use crate::theme::{SurfaceKind, TextRole, TokenColor, UiTheme, rgb, surface_node};
 
 /// One entry in a [`UiMenu`].
@@ -101,6 +102,12 @@ struct MenuRowInk {
 #[derive(Component)]
 struct MenuRoot;
 
+#[derive(Component)]
+struct MenuSeparator;
+
+#[derive(Component)]
+struct MenuMarkSlot(bool);
+
 /// Anchored floating menu builder.
 pub struct UiMenu {
     pub label: String,
@@ -139,15 +146,24 @@ impl UiMenu {
             ),
         ));
         let menu = root_cmd.id();
+        let has_marks = self.items.iter().any(|item| {
+            matches!(
+                item,
+                MenuItem::Action { checked: true, .. } | MenuItem::Action { icon: Some(_), .. }
+            )
+        });
         root_cmd.with_children(|p| {
             for (index, item) in self.items.into_iter().enumerate() {
                 match item {
                     MenuItem::Separator => {
-                        p.spawn(Node {
-                            width: Val::Percent(100.0_f32),
-                            padding: UiRect::vertical(Val::Px(3.0_f32)),
-                            ..default()
-                        })
+                        p.spawn((
+                            MenuSeparator,
+                            Node {
+                                width: Val::Percent(100.0_f32),
+                                padding: UiRect::vertical(Val::Px(3.0_f32)),
+                                ..default()
+                            },
+                        ))
                         .with_children(|d| {
                             UiDivider::horizontal().spawn_in(d);
                         });
@@ -198,13 +214,16 @@ impl UiMenu {
                             })
                             .with_children(|lhs| {
                                 // Left 16 px checkmark/icon column so labels stay vertically aligned (AppKit NSMenu).
-                                lhs.spawn(Node {
-                                    width: Val::Px(16.0_f32),
-                                    height: Val::Px(16.0_f32),
-                                    justify_content: JustifyContent::Center,
-                                    align_items: AlignItems::Center,
-                                    ..default()
-                                })
+                                lhs.spawn((
+                                    MenuMarkSlot(has_marks),
+                                    Node {
+                                        width: Val::Px(16.0_f32),
+                                        height: Val::Px(16.0_f32),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        ..default()
+                                    },
+                                ))
                                 .with_children(|slot| {
                                     if checked {
                                         slot.spawn((
@@ -270,7 +289,7 @@ impl Plugin for MenuPlugin {
             .add_systems(Update, handle_menu_arrows)
             .add_systems(
                 PostUpdate,
-                sync_menu_rows
+                (sync_menu_rows, sync_menu_layout)
                     .before(crate::theme::ThemeSyncSet)
                     .in_set(crate::UiStyleSet),
             );
@@ -319,11 +338,7 @@ pub fn arrow_target(
             (_, a) => a,
         };
     }
-    let pos = match at {
-        Ok(p) => p,
-        Err(g) => g.min(last),
-    };
-    Some(enabled[pos].1)
+    at.ok().map(|pos| enabled[pos].1)
 }
 
 /// Up and Down move focus between the enabled rows of the open menu, stopping at the ends, and skip disabled items.
@@ -371,6 +386,64 @@ fn on_menu_escape(
 ) {
     if menus.contains(esc.entity) {
         commands.trigger(MenuClosed { entity: esc.entity });
+    }
+}
+
+fn sync_menu_layout(
+    theme: Res<UiTheme>,
+    mut nodes: Query<
+        (
+            &mut Node,
+            Option<Ref<MenuRoot>>,
+            Option<Ref<MenuRowBinding>>,
+            Option<Ref<MenuSeparator>>,
+            Option<Ref<MenuMarkSlot>>,
+        ),
+        Or<(
+            With<MenuRoot>,
+            With<MenuRowBinding>,
+            With<MenuSeparator>,
+            With<MenuMarkSlot>,
+        )>,
+    >,
+) {
+    let mac = theme.tokens().is_macos_family();
+    for (mut node, root, row, separator, mark) in &mut nodes {
+        if !theme.is_changed()
+            && !root.as_ref().is_some_and(|c| c.is_added())
+            && !row.as_ref().is_some_and(|c| c.is_added())
+            && !separator.as_ref().is_some_and(|c| c.is_added())
+            && !mark.as_ref().is_some_and(|c| c.is_added())
+        {
+            continue;
+        }
+        if root.is_some() {
+            if mac {
+                style_mac_menu_panel(&mut node);
+            } else {
+                node.padding = UiRect::all(Val::Px(4.0));
+                node.row_gap = Val::Px(2.0);
+            }
+        } else if row.is_some() {
+            node.min_height = Val::Px(if mac { MAC_MENU_ROW_HEIGHT } else { 26.0 });
+            node.padding = if mac {
+                UiRect::horizontal(Val::Px(14.0))
+            } else {
+                UiRect::axes(Val::Px(8.0), Val::Px(3.0))
+            };
+        } else if separator.is_some() {
+            // NSMenu.size adds 11 pt for one separator: a 1 pt rule with 5 pt above and below.
+            node.padding = UiRect::axes(
+                Val::Px(if mac { 6.0 } else { 0.0 }),
+                Val::Px(if mac { 5.0 } else { 3.0 }),
+            );
+        } else if let Some(mark) = mark {
+            node.display = if mac && !mark.0 {
+                Display::None
+            } else {
+                Display::Flex
+            };
+        }
     }
 }
 

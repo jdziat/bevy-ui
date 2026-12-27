@@ -11,6 +11,16 @@ use crate::a11y::ax_node;
 use crate::focus::{FocusTrap, FocusTrapEscape};
 use crate::theme::{SurfaceKind, TextRole, surface_node};
 
+/// Regular item height measured by the change in NSMenu.size on macOS 26.5.
+pub(crate) const MAC_MENU_ROW_HEIGHT: f32 = 24.0;
+/// Inset from the outer edge to the item highlight, including the 1 pt border.
+pub(crate) const MAC_MENU_INSET: f32 = 4.0;
+
+pub(crate) fn style_mac_menu_panel(node: &mut Node) {
+    node.padding = UiRect::all(Val::Px(MAC_MENU_INSET - 1.0));
+    node.row_gap = Val::ZERO;
+}
+
 /// Event emitted on the popover root entity right before it is dismissed.
 #[derive(EntityEvent, Clone, Copy, Debug)]
 pub struct PopoverClosed {

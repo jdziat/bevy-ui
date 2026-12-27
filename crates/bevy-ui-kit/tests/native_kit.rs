@@ -1928,3 +1928,64 @@ fn menu_arrow_targets_never_skip_a_row_and_never_index_an_empty_list() {
         "an all-disabled menu has no target"
     );
 }
+
+#[test]
+fn macos_menu_rows_are_24_high_with_a_14_point_label_inset_and_a_4_point_panel_inset() {
+    let mut app = TestUiApp::new();
+    app.set_theme(UiTheme::from_look(
+        Look::resolve(
+            &LookSettings {
+                skin: SkinChoice::Fixed(Skin::MacOs),
+                theme: ThemeChoice::Fixed(Theme::Dark),
+                ..default()
+            },
+            &SystemPrefs::default(),
+            &ThemeSet::default(),
+            Skin::MacOs,
+        ),
+        LookKnobs::default(),
+    ));
+    {
+        let mut cmds = app.world_mut().commands();
+        UiMenu::new(
+            "Actions",
+            Vec2::new(40.0, 40.0),
+            vec![
+                MenuItem::action("a", "Alpha").with_shortcut("⌘A"),
+                MenuItem::Separator,
+                MenuItem::action("b", "Beta"),
+            ],
+        )
+        .spawn_overlay(&mut cmds, None);
+    }
+    app.world_mut().flush();
+    app.tick_n(2);
+    let alpha = app.find_a11y(Role::Button, "Alpha").expect("Alpha row");
+    let node = app.world().get::<Node>(alpha).unwrap();
+    assert_eq!(node.min_height, Val::Px(24.0));
+    assert_eq!(node.padding, UiRect::horizontal(Val::Px(14.0)));
+    assert_eq!(node.justify_content, JustifyContent::SpaceBetween);
+    let panel = app.world().get::<ChildOf>(alpha).unwrap().parent();
+    let children = app.world().get::<Children>(panel).unwrap();
+    let separator = app.world().get::<Node>(children[1]).unwrap();
+    assert_eq!(separator.padding, UiRect::axes(Val::Px(6.0), Val::Px(5.0)));
+    let panel = app.world().get::<Node>(panel).unwrap();
+    assert_eq!(panel.padding, UiRect::all(Val::Px(3.0)));
+    assert_eq!(panel.border, UiRect::all(Val::Px(1.0)));
+    assert_eq!(panel.row_gap, Val::ZERO);
+    assert_eq!(
+        panel.border_radius,
+        bevy::ui::BorderRadius::all(Val::Px(10.0))
+    );
+    let children = app.world().get::<Children>(alpha).unwrap();
+    let leading = app.world().get::<Children>(children[0]).unwrap();
+    assert_eq!(
+        app.world().get::<Node>(leading[0]).unwrap().display,
+        Display::None
+    );
+    let shortcut = app
+        .world()
+        .get::<bevy_ui_kit::theme::TextRole>(children[1])
+        .unwrap();
+    assert_eq!(shortcut.color, bevy_ui_kit::theme::TokenColor::TextDim);
+}
