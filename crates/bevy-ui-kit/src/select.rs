@@ -18,6 +18,7 @@ use crate::a11y::ax_button;
 use crate::controls::{self, Size, fg_wash, windows_control_edge};
 use crate::focus::{FocusRing, FocusTrap, FocusTrapEscape};
 use crate::icons::{EM_SMALL, Icon, icon_node};
+use crate::popover::{MAC_MENU_INSET, MAC_MENU_ROW_HEIGHT, place_mac_select, style_mac_menu_panel};
 use crate::theme::{
     FontRole, SurfaceKind, TextRole, TextSizeRole, TokenColor, UiTheme, UiWindowActive, lerp_rgb,
     rgb, surface_node,
@@ -62,6 +63,7 @@ struct SelectPopupPanel {
     anchor_top: f32,
     anchor_bottom: f32,
     min_width: f32,
+    mac_anchor: Option<Rect>,
 }
 
 #[derive(Component, Clone, Copy, Debug)]
@@ -248,6 +250,7 @@ fn on_select_activate(
     popups: Query<(Entity, &SelectPopup)>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<UiScale>>,
+    theme: Res<UiTheme>,
     mut commands: Commands,
 ) {
     let was_open = selects
@@ -273,6 +276,22 @@ fn on_select_activate(
     let selected = st.selected;
     let select = activate.entity;
 
+    let mac = theme.tokens().is_macos_family();
+    let anchor = match (xform, computed) {
+        (Some(xf), Some(cn)) if cn.size().x > 0.0 => {
+            let inv = cn.inverse_scale_factor();
+            Rect::from_center_size(xf.translation * inv, cn.size() * inv)
+        }
+        _ => Rect::from_corners(Vec2::splat(16.0), Vec2::new(236.0, 48.0)),
+    };
+    let mac_anchor = mac.then_some(anchor);
+    let popup_width = if let (true, Ok(win)) = (mac, windows.single()) {
+        let scale = ui_scale.as_deref().map_or(1.0, |s| s.0.max(0.1));
+        anchor.width().min((win.width() / scale - 16.0).max(1.0))
+    } else {
+        anchor.width()
+    };
+
     let (anchor_left, anchor_top, anchor_bottom, min_width) =
         if let (Some(xf), Some(cn)) = (xform, computed) {
             let inv = cn.inverse_scale_factor();
@@ -286,7 +305,20 @@ fn on_select_activate(
             (16.0_f32, 16.0_f32, 52.0_f32, 220.0_f32)
         };
 
-    let (initial_left, initial_top) = if let Ok(win) = windows.single() {
+    let (initial_left, initial_top) = if let Some(anchor) = mac_anchor {
+        if let Ok(win) = windows.single() {
+            let scale = ui_scale.as_deref().map_or(1.0, |s| s.0.max(0.1));
+            let height = options.len() as f32 * MAC_MENU_ROW_HEIGHT + 2.0 * MAC_MENU_INSET;
+            let pos = place_mac_select(
+                anchor,
+                Vec2::new(popup_width, height),
+                Vec2::new(win.width(), win.height()) / scale,
+            );
+            (pos.x, pos.y)
+        } else {
+            (anchor.min.x, anchor.max.y + 2.0)
+        }
+    } else if let Ok(win) = windows.single() {
         let scale = ui_scale
             .as_deref()
             .map(|s| s.0.max(0.1_f32))
@@ -337,6 +369,22 @@ fn on_select_activate(
             },
         ));
 
+        let mut panel = Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(initial_top),
+            left: Val::Px(initial_left),
+            min_width: Val::Px(min_width),
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::all(Val::Px(4.0)),
+            row_gap: Val::Px(2.0),
+            border: UiRect::all(Val::Px(1.0)),
+            ..default()
+        };
+        if mac {
+            style_mac_menu_panel(&mut panel);
+            panel.width = Val::Px(popup_width);
+            panel.min_width = Val::Auto;
+        }
         layer
             .spawn((
                 SelectPopupPanel {
@@ -344,21 +392,9 @@ fn on_select_activate(
                     anchor_top,
                     anchor_bottom,
                     min_width,
+                    mac_anchor,
                 },
-                surface_node(
-                    SurfaceKind::Popover,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        top: Val::Px(initial_top),
-                        left: Val::Px(initial_left),
-                        min_width: Val::Px(min_width),
-                        flex_direction: FlexDirection::Column,
-                        padding: UiRect::all(Val::Px(4.0_f32)),
-                        row_gap: Val::Px(2.0_f32),
-                        border: UiRect::all(Val::Px(1.0_f32)),
-                        ..default()
-                    },
-                ),
+                surface_node(SurfaceKind::Popover, panel),
             ))
             .with_children(|menu| {
                 for (index, label) in options.into_iter().enumerate() {
@@ -366,11 +402,15 @@ fn on_select_activate(
                     let mut row_cmd = menu.spawn((
                         Node {
                             width: Val::Percent(100.0_f32),
-                            min_height: Val::Px(26.0_f32),
-                            padding: UiRect::axes(Val::Px(8.0_f32), Val::Px(3.0_f32)),
+                            min_height: Val::Px(if mac { MAC_MENU_ROW_HEIGHT } else { 26.0 }),
+                            padding: if mac {
+                                UiRect::horizontal(Val::Px(4.0))
+                            } else {
+                                UiRect::axes(Val::Px(8.0), Val::Px(3.0))
+                            },
                             justify_content: JustifyContent::FlexStart,
                             align_items: AlignItems::Center,
-                            column_gap: Val::Px(6.0_f32),
+                            column_gap: Val::Px(if mac { 4.0 } else { 6.0 }),
                             border_radius: BorderRadius::all(Val::Px(5.0_f32)),
                             ..default()
                         },
@@ -386,6 +426,7 @@ fn on_select_activate(
                     row_cmd.with_children(|row| {
                         // Dedicated left checkmark column (authentic macOS NSPopUpButton / NSMenu).
                         row.spawn(Node {
+                            flex_shrink: if mac { 0.0 } else { 1.0 },
                             width: Val::Px(14.0_f32),
                             height: Val::Px(14.0_f32),
                             justify_content: JustifyContent::Center,
@@ -399,11 +440,15 @@ fn on_select_activate(
                                         row: row_id,
                                         is_check: true,
                                     },
-                                    icon_node(Icon::Check, EM_SMALL, TokenColor::Accent),
+                                    icon_node(
+                                        Icon::Check,
+                                        if mac { 12.0 } else { EM_SMALL },
+                                        TokenColor::Accent,
+                                    ),
                                 ));
                             }
                         });
-                        row.spawn((
+                        let mut title = row.spawn((
                             SelectOptionInk {
                                 row: row_id,
                                 is_check: false,
@@ -414,13 +459,23 @@ fn on_select_activate(
                             TextRole {
                                 color: TokenColor::Text,
                                 size: TextSizeRole::Body,
-                                font: if is_sel {
+                                font: if is_sel && !mac {
                                     FontRole::Semibold
                                 } else {
                                     FontRole::Ui
                                 },
                             },
                         ));
+                        if mac {
+                            title.insert((
+                                TextLayout::new_with_no_wrap(),
+                                Node {
+                                    min_width: Val::ZERO,
+                                    overflow: Overflow::clip_x(),
+                                    ..default()
+                                },
+                            ));
+                        }
                     });
                 }
             });
@@ -440,6 +495,22 @@ fn clamp_select_popups(
     let vw = win.width() / scale;
     let vh = win.height() / scale;
     for (p, computed, mut node) in &mut panels {
+        if let Some(anchor) = p.mac_anchor {
+            let width = anchor.width().min((vw - 16.0).max(1.0));
+            let height = computed.size().y * computed.inverse_scale_factor();
+            // Wait for layout rather than replacing the opening estimate with zero height.
+            if height > 0.0 {
+                let pos = place_mac_select(anchor, Vec2::new(width, height), Vec2::new(vw, vh));
+                if (node.left, node.top, node.width)
+                    != (Val::Px(pos.x), Val::Px(pos.y), Val::Px(width))
+                {
+                    node.left = Val::Px(pos.x);
+                    node.top = Val::Px(pos.y);
+                    node.width = Val::Px(width);
+                }
+            }
+            continue;
+        }
         if !computed.is_changed() {
             continue;
         }

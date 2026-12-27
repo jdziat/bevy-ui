@@ -1989,3 +1989,99 @@ fn macos_menu_rows_are_24_high_with_a_14_point_label_inset_and_a_4_point_panel_i
         .unwrap();
     assert_eq!(shortcut.color, bevy_ui_kit::theme::TokenColor::TextDim);
 }
+
+#[test]
+fn macos_select_popup_matches_trigger_and_flips_above_without_covering_it() {
+    use bevy::ui::{BoxShadow, UiGlobalTransform};
+    use bevy::window::{PrimaryWindow, WindowResolution};
+    use bevy_ui_kit::icons::UiIcon;
+    for (trigger_top, expected_top) in [(40.0, 66.0), (250.0, 192.0)] {
+        let mut app = TestUiApp::new();
+        app.set_theme(UiTheme::from_look(
+            Look::resolve(
+                &LookSettings {
+                    skin: SkinChoice::Fixed(Skin::MacOs),
+                    theme: ThemeChoice::Fixed(Theme::Dark),
+                    ..default()
+                },
+                &SystemPrefs::default(),
+                &ThemeSet::default(),
+                Skin::MacOs,
+            ),
+            LookKnobs::default(),
+        ));
+        app.world_mut().spawn((
+            Window {
+                resolution: WindowResolution::new(600, 300),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        let trigger = app.spawn_ui(|p| {
+            UiSelect::new(
+                "Theme",
+                ["Dark", "A long option name that must not widen the panel"],
+                0,
+            )
+            .width(104.0)
+            .spawn_in(p)
+        });
+        // Headless harness has no UI layout camera. Supply a 2x physical layout, as on Retina.
+        app.world_mut().entity_mut(trigger).insert((
+            ComputedNode {
+                size: Vec2::new(208.0, 48.0),
+                inverse_scale_factor: 0.5,
+                ..default()
+            },
+            UiGlobalTransform::from_xy(184.0, (trigger_top + 12.0) * 2.0),
+        ));
+        app.activate(trigger);
+        let row = app.find_a11y(Role::Button, "Dark").unwrap();
+        let panel = app.world().get::<ChildOf>(row).unwrap().parent();
+        let node = app.world().get::<Node>(panel).unwrap();
+        assert_eq!((node.width, node.min_width), (Val::Px(104.0), Val::Auto));
+        assert_eq!(
+            (node.left, node.top),
+            (Val::Px(40.0), Val::Px(expected_top))
+        );
+        assert_eq!(node.row_gap, Val::ZERO);
+        assert_eq!(node.padding, UiRect::all(Val::Px(3.0)));
+        assert_eq!(node.border, UiRect::all(Val::Px(1.0)));
+        assert_eq!(
+            node.border_radius,
+            bevy::ui::BorderRadius::all(Val::Px(10.0))
+        );
+        let shadow = &app.world().get::<BoxShadow>(panel).unwrap().0[0];
+        assert_eq!(shadow.y_offset, Val::Px(7.25));
+        assert_eq!(shadow.blur_radius, Val::Px(18.0 * 1.45));
+        for &e in app.world().get::<Children>(panel).unwrap() {
+            let row_node = app.world().get::<Node>(e).unwrap();
+            assert_eq!(row_node.min_height, Val::Px(24.0));
+            assert_eq!(row_node.padding, UiRect::horizontal(Val::Px(4.0)));
+            assert_eq!(row_node.column_gap, Val::Px(4.0));
+            let children = app.world().get::<Children>(e).unwrap();
+            let slot = app.world().get::<Node>(children[0]).unwrap();
+            assert_eq!((slot.width, slot.height), (Val::Px(14.0), Val::Px(14.0)));
+            assert_eq!(
+                app.world().get::<Node>(children[1]).unwrap().overflow,
+                Overflow::clip_x()
+            );
+            if e == row {
+                let check = app.world().get::<Children>(children[0]).unwrap()[0];
+                assert_eq!(app.world().get::<UiIcon>(check).unwrap().0, Icon::Check);
+                assert_eq!(app.world().get::<TextFont>(check).unwrap().font_size, 12.0);
+            } else {
+                assert!(app.world().get::<Children>(children[0]).is_none());
+            }
+        }
+        // Above uses the measured height, not the opening estimate.
+        app.world_mut()
+            .get_mut::<ComputedNode>(panel)
+            .unwrap()
+            .size
+            .y = 60.0;
+        app.tick();
+        let top = if trigger_top == 250.0 { 188.0 } else { 66.0 };
+        assert_eq!(app.world().get::<Node>(panel).unwrap().top, Val::Px(top));
+    }
+}
