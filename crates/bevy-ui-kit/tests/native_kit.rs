@@ -1802,6 +1802,34 @@ fn tab_stays_inside_an_open_menu() {
 }
 
 #[test]
+fn disabled_button_reports_disabled_to_accessibility() {
+    let mut app = TestUiApp::new();
+    app.spawn_ui(|p| {
+        UiButton::secondary("Save").disabled(true).spawn_in(p);
+        UiButton::secondary("Print").spawn_in(p);
+    });
+    app.tick_n(3);
+
+    let disabled_of = |app: &mut TestUiApp, label: &str| {
+        let e = app
+            .find_a11y(Role::Button, label)
+            .unwrap_or_else(|| panic!("button \"{label}\" not found"));
+        app.world()
+            .get::<bevy::a11y::AccessibilityNode>(e)
+            .expect("accessibility node")
+            .is_disabled()
+    };
+    assert!(
+        disabled_of(&mut app, "Save"),
+        "a disabled button reports disabled"
+    );
+    assert!(
+        !disabled_of(&mut app, "Print"),
+        "an enabled button does not report disabled"
+    );
+}
+
+#[test]
 fn list_has_one_tab_stop_at_the_selected_row() {
     use bevy::input_focus::tab_navigation::TabIndex;
 

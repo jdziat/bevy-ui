@@ -101,7 +101,24 @@ pub struct A11yBridgePlugin;
 impl Plugin for A11yBridgePlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<ActionRequest>()
-            .add_systems(Update, dispatch_a11y_actions);
+            .add_systems(Update, dispatch_a11y_actions)
+            .add_systems(PostUpdate, sync_disabled_accessibility);
+    }
+}
+
+/// Mirror `InteractionDisabled` into the AccessKit node, so VoiceOver, Orca and Narrator announce a
+/// disabled control as disabled. Dispatch already drops the actions of disabled entities.
+fn sync_disabled_accessibility(
+    mut nodes: Query<(&mut AccessibilityNode, Has<bevy::ui::InteractionDisabled>)>,
+) {
+    for (mut ax, disabled) in &mut nodes {
+        if ax.is_disabled() != disabled {
+            if disabled {
+                ax.set_disabled();
+            } else {
+                ax.clear_disabled();
+            }
+        }
     }
 }
 
