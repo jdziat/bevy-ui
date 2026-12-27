@@ -1830,6 +1830,50 @@ fn disabled_button_reports_disabled_to_accessibility() {
 }
 
 #[test]
+fn disabled_selected_row_hands_the_tab_stop_to_the_next_enabled_row() {
+    use bevy::input_focus::tab_navigation::TabIndex;
+
+    let mut app = TestUiApp::with_primary_window();
+    app.spawn_ui(|p| {
+        UiList::new(
+            "Repos",
+            vec![
+                ("Alpha".to_string(), None),
+                ("Beta".to_string(), None),
+                ("Gamma".to_string(), None),
+            ],
+            Some(1),
+        )
+        .spawn_in(p);
+    });
+    app.tick_n(3);
+    // Disable the selected row (Beta) the way the widget layer does.
+    let beta = app
+        .find_a11y(Role::ListBoxOption, "Beta")
+        .expect("Beta row");
+    app.world_mut()
+        .entity_mut(beta)
+        .insert(bevy::ui::InteractionDisabled);
+    app.tick_n(3);
+
+    let stop = |app: &mut TestUiApp, label: &str| {
+        let e = app
+            .find_a11y(Role::ListBoxOption, label)
+            .unwrap_or_else(|| panic!("row \"{label}\" not found"));
+        app.world().get::<TabIndex>(e).is_some()
+    };
+    assert!(
+        !stop(&mut app, "Beta"),
+        "a disabled row is never a Tab stop"
+    );
+    assert!(
+        stop(&mut app, "Alpha"),
+        "the stop moves to the first enabled row"
+    );
+    assert!(!stop(&mut app, "Gamma"), "other rows are not Tab stops");
+}
+
+#[test]
 fn list_has_one_tab_stop_at_the_selected_row() {
     use bevy::input_focus::tab_navigation::TabIndex;
 

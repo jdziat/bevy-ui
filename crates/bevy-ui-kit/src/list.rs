@@ -375,21 +375,45 @@ impl Plugin for ListPlugin {
     }
 }
 
-/// Roving tab stop: a list, tree or table takes one Tab stop, on its selected row (or its first row
-/// when nothing is selected). Arrow keys move among the rows.
+/// Roving tab stop: a list, tree or table takes one Tab stop, on its selected row when that row is
+/// enabled, otherwise on its first enabled row. Arrow keys move among the rows.
 fn sync_row_tab_stops(
     mut commands: Commands,
     owners: Query<&UiSelectionState>,
-    rows: Query<(Entity, &SelectableRow, Has<TabIndex>)>,
+    rows: Query<(
+        Entity,
+        &SelectableRow,
+        Has<bevy::ui::InteractionDisabled>,
+        Has<TabIndex>,
+    )>,
 ) {
-    for (entity, row, has_stop) in &rows {
-        let Ok(state) = owners.get(row.owner) else {
+    use std::collections::HashMap;
+
+    // The stop row per owner: the selected row if enabled, else the first enabled row.
+    let mut stop_of: HashMap<Entity, usize> = HashMap::new();
+    let mut enabled_first: HashMap<Entity, usize> = HashMap::new();
+    for (_, row, disabled, _) in &rows {
+        if disabled {
+            continue;
+        }
+        enabled_first
+            .entry(row.owner)
+            .and_modify(|i| *i = (*i).min(row.index))
+            .or_insert(row.index);
+    }
+    for (&owner, &first) in &enabled_first {
+        let Ok(state) = owners.get(owner) else {
             continue;
         };
-        let is_stop = match state.selected {
-            Some(selected) => selected == row.index,
-            None => row.index == 0,
-        };
+        let selected_enabled = state.selected.filter(|&sel| {
+            rows.iter()
+                .any(|(_, row, disabled, _)| row.owner == owner && row.index == sel && !disabled)
+        });
+        stop_of.insert(owner, selected_enabled.unwrap_or(first));
+    }
+
+    for (entity, row, disabled, has_stop) in &rows {
+        let is_stop = !disabled && stop_of.get(&row.owner) == Some(&row.index);
         match (is_stop, has_stop) {
             (true, false) => {
                 commands.entity(entity).insert(TabIndex(0));
