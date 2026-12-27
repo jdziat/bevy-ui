@@ -1,7 +1,7 @@
 //! Theme, token-driven reactive styling, bundled OS fonts, and surface roles for native Bevy 0.18 UI.
 
 use bevy::prelude::*;
-use bevy::text::Font;
+use bevy::text::{Font, FontWeight};
 use bevy::ui::{BorderRadius, BoxShadow, ShadowStyle};
 use bevy_ui_core::look::{Look, LookSettings, SystemPrefs};
 use bevy_ui_core::skin::Skin;
@@ -116,27 +116,60 @@ pub trait FontResolver {
 pub struct UiFonts {
     pub ui: Handle<Font>,
     pub ui_semibold: Handle<Font>,
+    /// Weight `FontRole::Semibold` text draws at. A variable face (the macOS SF) is one handle at every weight, so
+    /// its semibold is the weight; a static semibold face keeps `FontWeight::NORMAL`.
+    pub semibold_weight: FontWeight,
     pub mono: Handle<Font>,
     pub serif: Handle<Font>,
     pub terminal: Handle<Font>,
     pub icons: Handle<Font>,
 }
 
+/// The macOS system UI face, read at runtime. SF is Apple's licence, so it is not bundled: a missing or unreadable
+/// file falls back to the bundled Inter.
+fn macos_system_ui_bytes() -> Option<&'static [u8]> {
+    #[cfg(target_os = "macos")]
+    {
+        static SF: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+        SF.get_or_init(|| std::fs::read("/System/Library/Fonts/SFNS.ttf").ok())
+            .as_deref()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
 impl UiFonts {
     /// Load bundled fonts for `skin` into `fonts` asset storage (100% cross-OS deterministic).
     pub fn load_bundled(fonts: &mut Assets<Font>, skin: Skin) -> Self {
-        let load = |fonts: &mut Assets<Font>, bytes: &[u8]| -> Handle<Font> {
+        let try_load = |fonts: &mut Assets<Font>, bytes: &[u8]| -> Option<Handle<Font>> {
             Font::try_from_bytes(bytes.to_vec())
+                .ok()
                 .map(|f| fonts.add(f))
-                .unwrap_or_default()
         };
-        let ui = load(fonts, bundled_face(skin).1);
-        let ui_semibold = load(fonts, bundled_semibold_bytes(skin));
+        let load = |fonts: &mut Assets<Font>, bytes: &[u8]| -> Handle<Font> {
+            try_load(fonts, bytes).unwrap_or_default()
+        };
+        let sf = if skin == Skin::MacOs {
+            macos_system_ui_bytes().and_then(|b| try_load(fonts, b))
+        } else {
+            None
+        };
+        let (ui, ui_semibold, semibold_weight) = match sf {
+            Some(sf) => (sf.clone(), sf, FontWeight::SEMIBOLD),
+            None => (
+                load(fonts, bundled_face(skin).1),
+                load(fonts, bundled_semibold_bytes(skin)),
+                FontWeight::NORMAL,
+            ),
+        };
         let mono = load(fonts, bundled_mono_bytes(skin));
         let icons_h = load(fonts, icons::FONT_BYTES);
         Self {
             ui: ui.clone(),
             ui_semibold,
+            semibold_weight,
             mono: mono.clone(),
             serif: ui,
             terminal: mono,
@@ -155,23 +188,28 @@ impl UiFonts {
         let try_override = |fonts: &mut Assets<Font>,
                             list: &[String],
                             slot: FontSlot,
-                            target: &mut Handle<Font>| {
+                            target: &mut Handle<Font>|
+         -> bool {
             for name in list {
                 if let Some(face) = resolver.resolve(name, slot)
                     && let Ok(font) = Font::try_from_bytes(face.bytes)
                 {
                     *target = fonts.add(font);
-                    break;
+                    return true;
                 }
             }
+            false
         };
         try_override(fonts, &plan.ui, FontSlot::Ui, &mut out.ui);
-        try_override(
+        // A user's semibold face is a static face of its own, so it draws at its normal weight.
+        if try_override(
             fonts,
             &plan.ui_semibold,
             FontSlot::UiSemibold,
             &mut out.ui_semibold,
-        );
+        ) {
+            out.semibold_weight = FontWeight::NORMAL;
+        }
         try_override(fonts, &plan.mono, FontSlot::Mono, &mut out.mono);
         try_override(fonts, &plan.serif, FontSlot::Serif, &mut out.serif);
         try_override(fonts, &plan.terminal, FontSlot::Terminal, &mut out.terminal);
@@ -766,6 +804,14 @@ fn sync_text_roles(
             let h = fonts.for_role(role.font);
             if h != Handle::default() {
                 tf.font = h;
+            }
+            let weight = if role.font == FontRole::Semibold {
+                fonts.semibold_weight
+            } else {
+                FontWeight::NORMAL
+            };
+            if tf.weight != weight {
+                tf.weight = weight;
             }
         }
     }

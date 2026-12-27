@@ -222,6 +222,7 @@ pub fn spawn_markdown(
                                             TextSpan::new(s),
                                             TextFont {
                                                 font: fonts.ui_semibold.clone(),
+                                                weight: fonts.semibold_weight,
                                                 font_size: 13.0_f32,
                                                 ..default()
                                             },

@@ -916,6 +916,7 @@ pub fn spawn_diff(
                     TextLayout::new_with_linebreak(linebreak),
                     TextFont {
                         font: fonts.ui_semibold.clone(),
+                        weight: fonts.semibold_weight,
                         font_size: type_scale::CAPTION,
                         ..default()
                     },
