@@ -3482,3 +3482,20 @@ mod macos_flat_tests {
         );
     }
 }
+
+/// AppKit-inspired motion defaults, in milliseconds. Timings are visual approximations,
+/// not AppKit API guarantees. The ease-out points match Core Animation's `easeOut`.
+pub mod macos_motion {
+    pub const EASE_OUT: [f32; 4] = [0.0, 0.0, 0.58, 1.0];
+    pub const HOVER_MS: f32 = 120.0;
+    pub const PRESS_MS: f32 = 80.0;
+    pub const SWITCH_MS: f32 = 180.0;
+    pub const SEGMENT_MS: f32 = 160.0;
+    pub const SWITCH_RESPONSE: f32 = 7.0;
+    pub const POPOVER_MS: f32 = 140.0;
+    pub const PANEL_IN_MS: f32 = 200.0;
+    pub const PANEL_OUT_MS: f32 = 150.0;
+    pub const TOAST_MS: f32 = 180.0;
+    pub const SCROLL_HOLD_MS: f32 = 550.0;
+    pub const SCROLL_FADE_MS: f32 = 350.0;
+}

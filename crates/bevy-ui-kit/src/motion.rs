@@ -2,7 +2,7 @@
 //! ECS transitions ported from manta-ray (`motion.rs`, `gnome_motion`, `fluent_motion`, `kde_motion`).
 
 use bevy::prelude::*;
-use bevy_ui_core::tokens::Tokens;
+use bevy_ui_core::tokens::{Tokens, macos_motion as mac};
 
 /// Reduced-motion flag passed to animation helpers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -60,9 +60,13 @@ pub fn cubic_bezier(p: [f32; 4], x: f32) -> f32 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Ease {
     Linear,
-    /// macOS / generic ease-out cubic: `1 - (1 - t)^3`.
+    /// Generic ease-out cubic: `1 - (1 - t)^3`.
     #[default]
     OutCubic,
+    /// Core Animation ease-out.
+    MacOut,
+    /// A normalized, critically damped step response with an exact settling deadline.
+    MacSwitch,
     /// libadwaita GNOME 48 curve `cubic-bezier(0.25, 0.46, 0.45, 0.94)`.
     GnomeOut,
     /// Windows 11 Fluent decelerate `cubic-bezier(0, 0, 0, 1)`.
@@ -90,6 +94,11 @@ impl Ease {
                     1.0_f32 - u * u * u
                 }
             }
+            Ease::MacOut => cubic_bezier(mac::EASE_OUT, t),
+            Ease::MacSwitch => {
+                let response = |x: f32| 1.0 - (1.0 + x) * (-x).exp();
+                response(mac::SWITCH_RESPONSE * t) / response(mac::SWITCH_RESPONSE)
+            }
             Ease::GnomeOut => cubic_bezier(GNOME_OUT_BEZIER, t),
             Ease::FluentDecelerate => cubic_bezier(FLUENT_DECELERATE_BEZIER, t),
             Ease::FluentAccelerate => cubic_bezier(FLUENT_ACCELERATE_BEZIER, t),
@@ -105,6 +114,8 @@ impl Ease {
             Ease::FluentDecelerate
         } else if t.kde_flat {
             Ease::KdeOut
+        } else if t.is_macos_family() {
+            Ease::MacOut
         } else {
             Ease::OutCubic
         }
@@ -120,7 +131,7 @@ pub fn hover_duration_ms(t: &Tokens) -> f32 {
     } else if t.gnome_flat {
         200.0_f32
     } else {
-        120.0_f32
+        mac::HOVER_MS
     }
 }
 
@@ -133,7 +144,7 @@ pub fn select_duration_ms(t: &Tokens) -> f32 {
     } else if t.gnome_flat {
         200.0_f32
     } else {
-        180.0_f32
+        mac::SWITCH_MS
     }
 }
 
@@ -203,11 +214,11 @@ impl Default for LookKnobs {
     fn default() -> Self {
         Self {
             glass_base: false,
-            hover_ms: 120.0_f32,
-            press_ms: 80.0_f32,
-            popover_ms: 140.0_f32,
-            select_ms: 160.0_f32,
-            ease: Ease::OutCubic,
+            hover_ms: mac::HOVER_MS,
+            press_ms: mac::PRESS_MS,
+            popover_ms: mac::POPOVER_MS,
+            select_ms: mac::SEGMENT_MS,
+            ease: Ease::MacOut,
             spring_omega: 24.0_f32,
             window_radius: 12.0_f32,
             hairline_alpha: 0.14_f32,
@@ -230,11 +241,17 @@ pub struct UiTransition {
     pub target: f32,
     pub duration_ms: f32,
     pub ease: Ease,
+    from: f32,
+    destination: f32,
+    elapsed_ms: f32,
 }
 
 impl UiTransition {
     pub const fn new(initial: f32, duration_ms: f32) -> Self {
         Self {
+            from: initial,
+            destination: initial,
+            elapsed_ms: 0.0,
             current: initial,
             target: initial,
             duration_ms,
@@ -248,24 +265,30 @@ impl UiTransition {
     }
 
     pub fn value(&self) -> f32 {
-        self.ease.sample(self.current)
+        self.current
     }
 
     pub fn is_animating(&self) -> bool {
-        (self.current - self.target).abs() > 1e-4_f32
+        self.current != self.target
     }
 
     pub fn step(&mut self, dt_secs: f32, reduced_motion: bool) {
-        if reduced_motion || self.duration_ms <= 0.0_f32 {
+        if self.destination != self.target {
+            self.from = self.current;
+            self.destination = self.target;
+            self.elapsed_ms = 0.0;
+        }
+        if reduced_motion || self.duration_ms <= 0.0 {
             self.current = self.target;
             return;
         }
-        let step = (dt_secs * 1000.0_f32) / self.duration_ms.max(1.0_f32);
-        if self.current < self.target {
-            self.current = (self.current + step).min(self.target);
-        } else if self.current > self.target {
-            self.current = (self.current - step).max(self.target);
-        }
+        self.elapsed_ms += dt_secs.max(0.0) * 1000.0;
+        self.current = if self.elapsed_ms >= self.duration_ms {
+            self.target
+        } else {
+            let p = self.ease.sample(self.elapsed_ms / self.duration_ms);
+            self.from + (self.target - self.from) * p
+        };
     }
 }
 
@@ -294,7 +317,7 @@ pub(crate) fn tick_transitions(
     mut active: ResMut<ActiveTransitions>,
     mut q: Query<&mut UiTransition>,
 ) {
-    let dt = time.map_or(0.016_f32, |t| t.delta_secs().min(0.1_f32));
+    let dt = time.map_or(0.016_f32, |t| t.delta_secs());
     let reduced = theme.reduced_motion();
     let mut any = false;
     for mut tr in &mut q {
@@ -306,4 +329,27 @@ pub(crate) fn tick_transitions(
         }
     }
     active.0 = any;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_transition_eases_in_both_directions_and_reverses_in_place() {
+        let mut tr = UiTransition::new(0.0, 200.0);
+        tr.target = 1.0;
+        tr.step(0.100, false);
+        assert_eq!(tr.value(), 0.875);
+        tr.target = 0.0;
+        tr.step(0.0, false);
+        assert_eq!(tr.value(), 0.875);
+        tr.step(0.100, false);
+        assert_eq!(tr.value(), 0.109375);
+        tr.step(0.100, false);
+        assert_eq!(tr.value(), 0.0);
+        tr.target = 1.0;
+        tr.step(0.0, true);
+        assert_eq!(tr.value(), 1.0);
+    }
 }

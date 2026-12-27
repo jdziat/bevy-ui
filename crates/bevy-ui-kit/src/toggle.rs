@@ -17,6 +17,8 @@ use crate::a11y::{ax_button, ax_checkbox, ax_switch};
 use crate::controls::{fg_wash, windows_control_edge};
 use crate::focus::FocusRing;
 use crate::icons::{EM_SMALL, Icon, icon_node};
+use bevy_ui_core::tokens::macos_motion as mac;
+
 use crate::motion::{Ease, UiTransition, select_duration_ms};
 use crate::theme::{
     FontRole, TextRole, TextSizeRole, TokenColor, UiTheme, UiWindowActive, lerp_rgb, rgb, rim_color,
@@ -139,7 +141,7 @@ impl UiToggle {
                 ToggleKind::Switch => {
                     p.spawn((
                         UiSwitchTrack,
-                        UiTransition::new(initial_t, 180.0_f32),
+                        UiTransition::new(initial_t, mac::SWITCH_MS),
                         Node {
                             width: Val::Px(38.0_f32),
                             height: Val::Px(22.0_f32),
@@ -485,7 +487,11 @@ fn arm_switch_transitions(
     mut tracks: Query<(&ChildOf, &mut UiTransition), With<UiSwitchTrack>>,
 ) {
     let t = theme.tokens();
-    let ease = Ease::for_tokens(t);
+    let ease = if t.is_macos_family() {
+        Ease::MacSwitch
+    } else {
+        Ease::for_tokens(t)
+    };
     let dur = select_duration_ms(t);
     for (parent, mut tr) in &mut tracks {
         let Ok(checked) = parents.get(parent.parent()) else {
