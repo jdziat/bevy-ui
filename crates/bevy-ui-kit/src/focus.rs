@@ -214,6 +214,7 @@ impl Plugin for FocusPlugin {
         app.init_resource::<EscapeConsumedThisFrame>()
             .add_message::<KeyboardInput>()
             .add_observer(restore_focus_on_trap_remove)
+            .add_observer(keep_focus_inside_modal_on_click)
             .add_systems(PreUpdate, group_top_level_ui_roots)
             .add_systems(PostUpdate, focus_new_modal_overlay)
             .add_systems(
@@ -223,6 +224,22 @@ impl Plugin for FocusPlugin {
                     .after(crate::field::FieldInputSet),
             )
             .add_systems(PostUpdate, sync_focus_rings.after(crate::UiStyleSet));
+    }
+}
+
+/// A press on a modal overlay's non-focusable part (its body text, padding, or a plain wrapper) would
+/// bubble to the window and clear focus, so the next Tab reaches the page behind. Stop the request at
+/// the overlay and leave focus where it is.
+fn keep_focus_inside_modal_on_click(
+    mut acquire: On<bevy::input_focus::AcquireFocus>,
+    traps: Query<(), With<FocusTrap>>,
+    focusable: Query<(), With<TabIndex>>,
+) {
+    if focusable.contains(acquire.focused_entity) {
+        return;
+    }
+    if traps.contains(acquire.focused_entity) {
+        acquire.propagate(false);
     }
 }
 

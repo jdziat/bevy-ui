@@ -2161,6 +2161,67 @@ fn closed_sheet_is_not_tabbable() {
 }
 
 #[test]
+fn clicking_dialog_body_keeps_focus_inside_the_dialog() {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+
+    let mut app = TestUiApp::with_primary_window();
+    let page_button = app.spawn_ui(|p| UiButton::secondary("Page action").spawn_in(p));
+    app.tick_n(2);
+    let dialog = {
+        let mut cmds = app.world_mut().commands();
+        UiDialog::new("Discard changes?", "Your edits will be lost.")
+            .spawn_overlay(&mut cmds, Some(page_button))
+    };
+    app.world_mut().flush();
+    app.tick_n(3);
+
+    // A plain press on the dialog's body text (not a control) must not drop focus to the window.
+    let body = {
+        let world = app.world_mut();
+        let mut q = world.query::<(Entity, &Text)>();
+        q.iter(world)
+            .find(|(_, t)| t.0.contains("Your edits"))
+            .map(|(e, _)| e)
+            .expect("the dialog body text")
+    };
+    app.press_entity(body);
+    app.tick_n(2);
+
+    let focused = app.world().resource::<InputFocus>().0;
+    assert!(
+        focused.is_some_and(|f| {
+            // The focused entity is inside the dialog.
+            let mut cur = Some(f);
+            while let Some(c) = cur {
+                if c == dialog {
+                    return true;
+                }
+                cur = app.world().get::<ChildOf>(c).map(|p| p.parent());
+            }
+            false
+        }),
+        "a press on dialog body text keeps focus inside the dialog (focus: {focused:?})"
+    );
+
+    // And Tab still stays inside the dialog after the click.
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Tab,
+        logical_key: Key::Tab,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.tick_n(2);
+    assert_ne!(
+        app.world().resource::<InputFocus>().0,
+        Some(page_button),
+        "Tab after a body click does not reach the page"
+    );
+}
+
+#[test]
 fn tree_arrows_move_focus_between_rows() {
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};

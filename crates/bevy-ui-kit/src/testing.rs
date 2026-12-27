@@ -49,6 +49,15 @@ impl TestUiApp {
         .init_asset::<Font>()
         .init_asset::<Image>();
         if with_window {
+            // A real app runs the picking plugins; the press path needs them.
+            app.add_plugins((
+                bevy::picking::PickingPlugin,
+                bevy::ui::picking_backend::UiPickingPlugin,
+            ))
+            // The UI stack is built by Bevy's render setup, which the headless harness does not run.
+            .init_resource::<bevy::ui::UiStack>()
+            // The scrollbar's pointer observer reads the UI scale, which the app's zoom sets.
+            .init_resource::<bevy::ui::UiScale>();
             app.world_mut()
                 .spawn((bevy::window::Window::default(), bevy::window::PrimaryWindow));
         }
@@ -91,6 +100,48 @@ impl TestUiApp {
         self.app.world_mut().flush();
         self.tick();
         out.expect("build closure runs synchronously")
+    }
+
+    /// Press the primary mouse button on `entity` and run a frame, as a real click does: the picking
+    /// observers move focus to the pressed entity (or its nearest focusable ancestor) and the window
+    /// is the press target. The hit is at the window origin; the entity is the event target.
+    pub fn press_entity(&mut self, entity: Entity) {
+        use bevy::camera::NormalizedRenderTarget;
+        use bevy::picking::backend::HitData;
+        use bevy::picking::events::{Pointer, Press};
+        use bevy::picking::pointer::{Location, PointerButton, PointerId};
+        use bevy::window::{PrimaryWindow, WindowRef};
+
+        let window = self
+            .app
+            .world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(self.app.world())
+            .expect("press_entity needs a primary window; use TestUiApp::with_primary_window");
+        let normalized = WindowRef::Primary
+            .normalize(Some(window))
+            .expect("the primary window normalizes");
+        let location = Location {
+            target: NormalizedRenderTarget::Window(normalized),
+            position: Vec2::ZERO,
+        };
+        let hit = HitData {
+            camera: Entity::PLACEHOLDER,
+            depth: 0.0,
+            position: None,
+            normal: None,
+        };
+        let press = Pointer::new(
+            PointerId::Mouse,
+            location,
+            Press {
+                button: PointerButton::Primary,
+                hit,
+            },
+            entity,
+        );
+        self.app.world_mut().trigger(press);
+        self.tick();
     }
 
     /// Trigger an `Activate` event directly on `entity` and run one frame.
