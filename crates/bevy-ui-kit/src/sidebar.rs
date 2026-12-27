@@ -337,7 +337,7 @@ pub fn spawn_sidebar(
     parent.commands().entity(sidebar).with_children(|outer| {
         outer
             .spawn(surface_node(
-                SurfaceKind::FloatingPanel,
+                SurfaceKind::Sidebar,
                 Node {
                     flex_grow: 1.0_f32,
                     min_width: Val::Px(0.0_f32),
@@ -541,11 +541,11 @@ fn sync_nav_rows(
                     t.selection_inactive
                 }
             } else if floats {
-                lerp_rgb(
-                    t.panel_top,
-                    t.accent,
-                    if is_active { 0.28_f32 } else { 0.14_f32 },
-                )
+                if is_active {
+                    t.selection
+                } else {
+                    t.selection_inactive
+                }
             } else if t.windows_fluent {
                 t.hover
             } else if t.kde_flat {

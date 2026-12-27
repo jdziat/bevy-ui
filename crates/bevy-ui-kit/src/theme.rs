@@ -2,7 +2,10 @@
 
 use bevy::prelude::*;
 use bevy::text::{Font, FontWeight};
-use bevy::ui::{BorderRadius, BoxShadow, ShadowStyle};
+use bevy::ui::{
+    BackgroundGradient, BorderGradient, BorderRadius, BoxShadow, ColorStop, LinearGradient,
+    ShadowStyle,
+};
 use bevy_ui_core::look::{Look, LookSettings, SystemPrefs};
 use bevy_ui_core::skin::Skin;
 use bevy_ui_core::tokens::{Rgb, Rgba, Scheme, Tokens, type_scale};
@@ -439,7 +442,7 @@ pub fn surface_floats(t: &Tokens) -> bool {
 
 /// Window ground colour: darker than panels on macOS so floating panels stand clear.
 pub fn ground_rgb(t: &Tokens) -> Rgb {
-    if surface_floats(t) {
+    if t.macos_glass {
         match t.scheme {
             Scheme::Dark => lerp_rgb(t.app_bg, [0, 0, 0], 0.28_f32),
             Scheme::Light => lerp_rgb(t.app_bg, [0, 0, 0], 0.035_f32),
@@ -455,7 +458,11 @@ pub fn ground_color(t: &Tokens) -> Color {
 
 /// Capsule fill for toolbar pills and round controls.
 pub fn capsule_fill_rgb(t: &Tokens) -> Rgb {
-    lerp_rgb(t.card, t.text, 0.05_f32)
+    if t.macos_flat {
+        t.card
+    } else {
+        lerp_rgb(t.card, t.text, 0.05_f32)
+    }
 }
 
 /// Subtle glass/OS rim stroke colour (restrained hairlines instead of harsh boxes).
@@ -475,12 +482,67 @@ pub fn rim_color(t: &Tokens) -> Color {
     }
 }
 
+// Native UI source-over compositing; no desktop sampling. Use separate fill
+// and edge gradients so the tint remains translucent even at the top.
+const GLASS_ALPHA: f32 = 0.96;
+const GLASS_LIGHT: f32 = 0.06;
+
+pub(crate) fn glass_fill(t: &Tokens, base: Rgb) -> Color {
+    rgb(base).with_alpha(if t.macos_glass { GLASS_ALPHA } else { 1.0 })
+}
+
+fn top_to_bottom(top: Color, bottom: Color, end: f32) -> LinearGradient {
+    LinearGradient::new(
+        LinearGradient::TO_BOTTOM,
+        vec![
+            ColorStop::new(top, Val::Percent(0.0)),
+            ColorStop::new(bottom, Val::Percent(end)),
+        ],
+    )
+}
+
+pub(crate) fn glass_highlight(t: &Tokens) -> BackgroundGradient {
+    if !t.macos_glass {
+        return BackgroundGradient::default();
+    }
+    let light = match t.scheme {
+        Scheme::Dark => rgb([117, 123, 136]),
+        Scheme::Light => Color::WHITE,
+    };
+    top_to_bottom(light.with_alpha(GLASS_LIGHT), light.with_alpha(0.0), 56.0).into()
+}
+
+pub(crate) fn glass_rim(t: &Tokens) -> BorderGradient {
+    if !t.macos_glass {
+        return BorderGradient::default();
+    }
+    let (top, bottom) = match t.scheme {
+        Scheme::Dark => (0.26, Color::WHITE.with_alpha(0.04)),
+        Scheme::Light => (0.62, Color::BLACK.with_alpha(0.11)),
+    };
+    top_to_bottom(Color::WHITE.with_alpha(top), bottom, 100.0).into()
+}
+
 /// Standard panel elevation shadow for floating surfaces and popovers.
 pub fn panel_shadow(t: &Tokens, elevation: f32) -> BoxShadow {
     let alpha = match t.scheme {
         Scheme::Dark => (0.38_f32 * elevation).min(0.68_f32),
         Scheme::Light => (0.13_f32 * elevation).min(0.28_f32),
     };
+    if t.macos_glass {
+        // Liquid Glass lifts with a wider, fainter shadow than an opaque panel.
+        let alpha = match t.scheme {
+            Scheme::Dark => (0.22_f32 * elevation).min(0.36_f32),
+            Scheme::Light => (0.10_f32 * elevation).min(0.18_f32),
+        };
+        return BoxShadow(vec![ShadowStyle {
+            color: Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, alpha),
+            x_offset: Val::Px(0.0_f32),
+            y_offset: Val::Px(6.0_f32 * elevation),
+            spread_radius: Val::Px(0.0_f32),
+            blur_radius: Val::Px(24.0_f32 * elevation),
+        }]);
+    }
     BoxShadow(vec![ShadowStyle {
         color: Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, alpha),
         x_offset: Val::Px(0.0_f32),
@@ -599,6 +661,7 @@ pub enum SurfaceKind {
     Ground,
     Panel,
     FloatingPanel,
+    Sidebar,
     Card,
     Capsule,
     Popover,
@@ -728,6 +791,8 @@ pub fn surface_node(kind: SurfaceKind, node: Node) -> impl Bundle {
         BackgroundColor::default(),
         BorderColor::default(),
         BoxShadow::default(),
+        BackgroundGradient::default(),
+        BorderGradient::default(),
         SurfaceStyle(kind),
     )
 }
@@ -832,14 +897,34 @@ type SurfaceQueryItem<'a> = (
     &'a mut BorderColor,
     &'a mut Node,
     Option<&'a mut BoxShadow>,
+    Option<&'a mut BackgroundGradient>,
+    Option<&'a mut BorderGradient>,
 );
 
 fn sync_surface_styles(theme: Res<UiTheme>, mut q: Query<SurfaceQueryItem<'_>>) {
     let theme_changed = theme.is_changed();
     let t = theme.tokens();
-    for (style, mut bg, mut border, mut node, shadow) in &mut q {
+    for (style, mut bg, mut border, mut node, shadow, highlight, rim) in &mut q {
         if !theme_changed && !style.is_changed() {
             continue;
+        }
+        let glass_base = if t.macos_glass {
+            match style.0 {
+                SurfaceKind::Card | SurfaceKind::Popover => Some(t.card),
+                SurfaceKind::Capsule => Some(capsule_fill_rgb(t)),
+                SurfaceKind::FloatingPanel => Some(t.dune),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let directional = glass_base.is_some();
+        if let Some(mut g) = highlight {
+            *g = if directional {
+                glass_highlight(t)
+            } else {
+                BackgroundGradient::default()
+            };
         }
         match style.0 {
             SurfaceKind::Ground => {
@@ -856,7 +941,20 @@ fn sync_surface_styles(theme: Res<UiTheme>, mut q: Query<SurfaceQueryItem<'_>>) 
                     s.0.clear();
                 }
             }
-            SurfaceKind::FloatingPanel => {
+            SurfaceKind::Sidebar if t.is_macos_family() => {
+                // AppKit source list: a tinted ground with one hairline on its trailing edge, and no card border.
+                bg.0 = rgb(t.dune);
+                *border = BorderColor {
+                    right: rgb(t.line),
+                    ..BorderColor::DEFAULT
+                };
+                node.border = UiRect::right(Val::Px(1.0_f32));
+                node.border_radius = BorderRadius::ZERO;
+                if let Some(mut s) = shadow {
+                    s.0.clear();
+                }
+            }
+            SurfaceKind::Sidebar | SurfaceKind::FloatingPanel => {
                 if surface_floats(t) {
                     bg.0 = rgb(t.panel_top);
                     *border = BorderColor::all(rim_color(t));
@@ -905,15 +1003,8 @@ fn sync_surface_styles(theme: Res<UiTheme>, mut q: Query<SurfaceQueryItem<'_>>) 
                 };
                 node.border_radius = BorderRadius::all(Val::Px(r));
                 if let Some(mut s) = shadow {
-                    *s = if surface_floats(t) {
-                        panel_shadow(
-                            t,
-                            if t.scheme == Scheme::Light {
-                                0.22_f32
-                            } else {
-                                0.35_f32
-                            },
-                        )
+                    *s = if t.macos_glass {
+                        panel_shadow(t, 0.45_f32)
                     } else {
                         BoxShadow::default()
                     };
@@ -952,7 +1043,7 @@ fn sync_surface_styles(theme: Res<UiTheme>, mut q: Query<SurfaceQueryItem<'_>>) 
                     rim_color(t)
                 });
                 let r = if t.is_macos_family() {
-                    10.0_f32
+                    t.r_panel
                 } else if t.gnome_flat {
                     12.0_f32
                 } else if t.windows_fluent {
@@ -989,6 +1080,201 @@ fn sync_surface_styles(theme: Res<UiTheme>, mut q: Query<SurfaceQueryItem<'_>>) 
                 if let Some(mut s) = shadow {
                     s.0.clear();
                 }
+            }
+        }
+        if let Some(fill) = glass_base {
+            bg.0 = glass_fill(t, fill);
+        }
+        if let Some(mut g) = rim {
+            *g = if directional {
+                *border = BorderColor::DEFAULT;
+                node.border = UiRect::all(Val::Px(1.0));
+                glass_rim(t)
+            } else {
+                BorderGradient::default()
+            };
+        }
+    }
+}
+
+#[cfg(test)]
+mod material_tests {
+    use super::*;
+    use bevy::ui::Gradient;
+    use bevy_ui_core::tokens::{Theme, ThemeChoice};
+
+    fn mac_theme(theme: Theme) -> UiTheme {
+        let look = Look::resolve(
+            &LookSettings {
+                theme: ThemeChoice::Fixed(theme),
+                follow_os_accent: false,
+                ..default()
+            },
+            &SystemPrefs::default(),
+            &ThemeSet::default(),
+            Skin::MacOs,
+        );
+        UiTheme::from_look(look, LookKnobs::default())
+    }
+
+    #[test]
+    fn appkit_surface_entities_switch_between_glass_and_solid_paint() {
+        let mut app = App::new();
+        app.insert_resource(mac_theme(Theme::LiquidGlassDark))
+            .add_systems(Update, sync_surface_styles);
+        let kinds = [
+            SurfaceKind::Ground,
+            SurfaceKind::Panel,
+            SurfaceKind::Sidebar,
+            SurfaceKind::FloatingPanel,
+            SurfaceKind::Card,
+            SurfaceKind::Capsule,
+            SurfaceKind::Popover,
+            SurfaceKind::Code,
+            SurfaceKind::Well,
+        ];
+        let ids = kinds.map(|kind| {
+            app.world_mut()
+                .spawn(surface_node(kind, Node::default()))
+                .id()
+        });
+        for theme in [
+            Theme::LiquidGlassDark,
+            Theme::Light,
+            Theme::LiquidGlassLight,
+            Theme::Dark,
+        ] {
+            app.insert_resource(mac_theme(theme));
+            app.update();
+            let w = app.world();
+            let t = w.resource::<UiTheme>().tokens();
+            for (kind, id) in kinds.into_iter().zip(ids) {
+                let node = w.get::<Node>(id).unwrap();
+                let bg = w.get::<BackgroundColor>(id).unwrap().0;
+                let border = w.get::<BorderColor>(id).unwrap();
+                let highlight = &w.get::<BackgroundGradient>(id).unwrap().0;
+                let rim = &w.get::<BorderGradient>(id).unwrap().0;
+                let shadow = &w.get::<BoxShadow>(id).unwrap().0;
+                let lifted = matches!(
+                    kind,
+                    SurfaceKind::FloatingPanel | SurfaceKind::Card | SurfaceKind::Popover
+                );
+                if t.macos_glass && (lifted || kind == SurfaceKind::Capsule) {
+                    assert_eq!(bg.alpha(), GLASS_ALPHA);
+                    assert_eq!(*border, BorderColor::DEFAULT);
+                    assert_eq!(node.border, UiRect::all(Val::Px(1.0)));
+                    for (layers, end) in [(highlight, 56.0), (rim, 100.0)] {
+                        let [Gradient::Linear(g)] = layers.as_slice() else {
+                            panic!("one linear layer")
+                        };
+                        assert_eq!(g.angle, LinearGradient::TO_BOTTOM);
+                        assert_eq!(g.stops[0].point, Val::Percent(0.0));
+                        assert_eq!(g.stops[1].point, Val::Percent(end));
+                        assert!(g.stops[0].color.alpha() > g.stops[1].color.alpha());
+                    }
+                } else {
+                    assert_eq!(bg.alpha(), 1.0);
+                    assert!(rim.is_empty() && highlight.is_empty());
+                }
+                match kind {
+                    SurfaceKind::Ground => assert_eq!(bg, ground_color(t)),
+                    SurfaceKind::Panel if t.macos_flat => assert_eq!(bg, rgb(t.app_bg)),
+                    SurfaceKind::Sidebar => {
+                        assert_eq!(bg, rgb(t.dune));
+                        assert_eq!(node.border_radius, BorderRadius::ZERO);
+                        assert_eq!(node.border, UiRect::right(Val::Px(1.0)));
+                        assert_eq!(
+                            *border,
+                            BorderColor {
+                                right: rgb(t.line),
+                                ..BorderColor::DEFAULT
+                            }
+                        );
+                        assert!(shadow.is_empty());
+                    }
+                    SurfaceKind::Card => {
+                        assert_eq!(node.border_radius, BorderRadius::all(Val::Px(10.0)));
+                        assert_eq!(shadow.is_empty(), t.macos_flat);
+                    }
+                    SurfaceKind::Popover => {
+                        assert_eq!(node.border_radius, BorderRadius::all(Val::Px(11.0)))
+                    }
+                    _ => (),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn glass_elevation_is_wider_and_fainter_than_appkit_solid_elevation() {
+        for (glass, solid, opacity) in [
+            (Theme::LiquidGlassDark, Theme::Dark, 0.22),
+            (Theme::LiquidGlassLight, Theme::Light, 0.10),
+        ] {
+            let g = panel_shadow(mac_theme(glass).tokens(), 1.0);
+            let s = panel_shadow(mac_theme(solid).tokens(), 1.0);
+            assert_eq!(g.0[0].blur_radius, Val::Px(24.0));
+            assert_eq!(g.0[0].y_offset, Val::Px(6.0));
+            assert_eq!(g.0[0].spread_radius, Val::Px(0.0));
+            assert_eq!(g.0[0].color.alpha(), opacity);
+            assert_eq!(s.0[0].blur_radius, Val::Px(18.0));
+            assert!(g.0[0].color.alpha() < s.0[0].color.alpha());
+        }
+    }
+
+    #[test]
+    fn secondary_ink_reads_on_each_macos_surface_after_compositing() {
+        fn ratio(fg: f32, bg: f32) -> f32 {
+            (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05)
+        }
+        for th in [
+            Theme::Dark,
+            Theme::Light,
+            Theme::LiquidGlassDark,
+            Theme::LiquidGlassLight,
+        ] {
+            let theme = mac_theme(th);
+            let t = theme.tokens();
+            let ground = ground_rgb(t);
+            let cap = capsule_fill_rgb(t);
+            let fg = relative_luminance(t.text_dim);
+            for (name, base, layered) in [
+                ("ground", ground, false),
+                ("panel", t.panel_top, false),
+                ("sidebar", t.dune, false),
+                (
+                    "floating",
+                    if t.macos_glass { t.dune } else { t.panel_top },
+                    true,
+                ),
+                ("card/sheet/popover", t.card, true),
+                ("toolbar/status", cap, true),
+                ("hovered toolbar", lerp_rgb(cap, t.text, 0.025), true),
+                ("code", t.code_bg, false),
+                ("well", t.input, false),
+                ("hover", t.hover, false),
+            ] {
+                let base = relative_luminance(base);
+                let mut bg = base;
+                let mut lit = base;
+                if t.macos_glass && layered {
+                    // Compare both ends of the highlight on the two built-in UI grounds.
+                    let ground = if t.scheme == Scheme::Dark {
+                        t.panel_top
+                    } else {
+                        ground
+                    };
+                    bg = base * GLASS_ALPHA + relative_luminance(ground) * (1.0 - GLASS_ALPHA);
+                    let light = if t.scheme == Scheme::Dark {
+                        relative_luminance([117, 123, 136])
+                    } else {
+                        1.0
+                    };
+                    lit = bg * (1.0 - GLASS_LIGHT) + light * GLASS_LIGHT;
+                }
+                let r = ratio(fg, bg).min(ratio(fg, lit));
+                println!("{th:?} {name}: {r:.2}");
+                assert!(r >= 4.5, "{th:?} {name}: {r:.2}");
             }
         }
     }

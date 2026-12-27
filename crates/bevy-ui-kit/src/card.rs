@@ -3,15 +3,15 @@
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{BorderRadius, BoxShadow};
+use bevy::ui::{BackgroundGradient, BorderGradient, BorderRadius, BoxShadow};
 use bevy::ui_widgets::Button as CoreButton;
 use bevy_ui_core::tokens::Rgb;
 
 use crate::a11y::ax_button;
 use crate::focus::FocusRing;
 use crate::theme::{
-    FontRole, TextRole, TextSizeRole, TokenColor, UiTheme, UiWindowActive, lerp_rgb, panel_shadow,
-    rgb, rim_color, surface_floats,
+    FontRole, TextRole, TextSizeRole, TokenColor, UiTheme, UiWindowActive, glass_fill,
+    glass_highlight, glass_rim, lerp_rgb, panel_shadow, rgb, rim_color,
 };
 
 /// Reactive state on a [`UiCard`] entity.
@@ -87,6 +87,8 @@ impl UiCard {
             BackgroundColor::default(),
             BorderColor::default(),
             BoxShadow::default(),
+            BackgroundGradient::default(),
+            BorderGradient::default(),
             UiCardState {
                 selected: self.selected,
                 tint: self.tint,
@@ -179,6 +181,8 @@ fn sync_cards(
         &mut BackgroundColor,
         &mut BorderColor,
         &mut BoxShadow,
+        &mut BackgroundGradient,
+        &mut BorderGradient,
         &mut Node,
     )>,
     mut headers: Query<(&CardHeader, &mut BackgroundColor), Without<UiCardState>>,
@@ -189,15 +193,27 @@ fn sync_cards(
     let global_dirty = theme_changed || active_changed;
     let t = theme.tokens();
     let rad = BorderRadius::all(Val::Px(t.r_card));
-    for (st, hovered, mut bg, mut border, mut shadow, mut node) in &mut cards {
+    for (st, hovered, mut bg, mut border, mut shadow, mut highlight, mut rim, mut node) in
+        &mut cards
+    {
         if !global_dirty && !st.is_changed() && !hovered.is_changed() {
             continue;
         }
         if node.border_radius != rad {
             node.border_radius = rad;
         }
-        bg.0 = rgb(t.card);
-        *border = BorderColor::all(if st.selected {
+        bg.0 = glass_fill(t, t.card);
+        *highlight = glass_highlight(t);
+        let directional = t.macos_glass && !(hovered.get() || st.selected && is_active);
+        *rim = if directional {
+            glass_rim(t)
+        } else {
+            BorderGradient::default()
+        };
+        node.border = UiRect::all(Val::Px(if t.is_macos_family() { 1.0 } else { 1.5 }));
+        *border = BorderColor::all(if directional {
+            Color::NONE
+        } else if st.selected {
             if t.is_macos_family() {
                 let a = t.accent;
                 if is_active {
@@ -213,7 +229,7 @@ fn sync_cards(
         } else {
             rim_color(t)
         });
-        let target_shadow = if surface_floats(t) {
+        let target_shadow = if t.macos_glass {
             panel_shadow(t, if st.selected { 0.8_f32 } else { 0.45_f32 })
         } else {
             BoxShadow::default()
@@ -241,7 +257,11 @@ fn sync_cards(
             } else {
                 t.card
             };
-            bg.0 = rgb(base);
+            bg.0 = if t.macos_glass && !st.selected {
+                Color::NONE
+            } else {
+                rgb(base)
+            };
         }
     }
 }

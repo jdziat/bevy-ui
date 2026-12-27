@@ -3202,7 +3202,7 @@ mod tests {
         assert!(t.macos_glass);
         assert_eq!(t.app_bg, [0x10; 3]);
         assert_eq!(t.dune, stock.dune);
-        assert_eq!(t.r_panel, 20.0);
+        assert_eq!(t.r_panel, stock.r_panel);
         // On another skin it is the plain glass theme.
         assert!(!r.tokens(false, Skin::Windows).macos_glass);
         // `glass: true` on a plain base asks for the same overlay.

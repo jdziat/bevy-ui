@@ -998,7 +998,7 @@ impl Tokens {
             blend(black, t.panel_top, 0.10)
         };
         t.text = pick(0xf5f5f7, 0x1d1d1f);
-        t.text_dim = pick(0xa1a1a6, 0x5c5c61);
+        t.text_dim = pick(0xb0b0b5, 0x5c5c61);
         t.text_tertiary = pick(0x8e8e93, 0x6e6e73);
         // The edge of a control (a focus ring, a toggle's off track) reaches 3:1 on every surface: the tertiary grey does.
         t.border = t.text_tertiary;
@@ -1012,9 +1012,9 @@ impl Tokens {
         t.terminal = hex(0x1c1c1e);
         t.term_bg = t.terminal;
         t.term_cursor_accent = t.terminal;
-        // 2.3 sheet 20, card 10, control 6.
-        t.r_panel = 20.0;
-        t.r_card = 12.0;
+        // AppKit compact corners: sheet and popover 11, card 10 (the window corner belongs to the OS).
+        t.r_panel = 11.0;
+        t.r_card = 10.0;
         t.r_control = 8.0;
         t.macos_glass = true;
         t
@@ -2094,7 +2094,7 @@ mod macos_glass_tests {
         assert_eq!((d.panel_bottom, l.panel_bottom), (d.panel_top, l.panel_top));
         assert_eq!((d.card, l.card), (hex(0x2c2d32), hex(0xffffff)));
         assert_eq!((d.text, l.text), (hex(0xf5f5f7), hex(0x1d1d1f)));
-        assert_eq!((d.text_dim, l.text_dim), (hex(0xa1a1a6), hex(0x5c5c61)));
+        assert_eq!((d.text_dim, l.text_dim), (hex(0xb0b0b5), hex(0x5c5c61)));
         assert_eq!(
             (d.text_tertiary, l.text_tertiary),
             (hex(0x8e8e93), hex(0x6e6e73))
@@ -2119,9 +2119,9 @@ mod macos_glass_tests {
         assert_eq!(l.selection, blend([0; 3], l.dune, 0.09));
         assert_eq!(d.selection_inactive, blend([255; 3], d.dune, 0.10));
         assert_eq!(l.selection_inactive, blend([0; 3], l.dune, 0.08));
-        // 2.3: sheet 20, card 12, control 8 (a step rounder than the system's compact 10 and 6).
+        // Compact AppKit surfaces; control geometry is unchanged.
         for t in [&d, &l] {
-            assert_eq!((t.r_panel, t.r_card, t.r_control), (20.0, 12.0, 8.0));
+            assert_eq!((t.r_panel, t.r_card, t.r_control), (11.0, 10.0, 8.0));
         }
         // What the spec does not name keeps the theme's value.
         for th in GLASS {

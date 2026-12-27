@@ -10,7 +10,7 @@
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::BorderRadius;
+use bevy::ui::{BackgroundGradient, BorderGradient, BorderRadius};
 use bevy::ui_widgets::{Activate, Button as CoreButton};
 use bevy_ui_core::tokens::{Rgb, Scheme, Tokens};
 
@@ -19,8 +19,8 @@ use crate::controls::{InkRole, fg_wash, ink, windows_control_edge};
 use crate::focus::FocusRing;
 use crate::icons::{Icon, icon_node};
 use crate::theme::{
-    FontRole, TextRole, TextSizeRole, TokenColor, UiTheme, capsule_fill_rgb, lerp_rgb, rgb,
-    rim_color,
+    FontRole, TextRole, TextSizeRole, TokenColor, UiTheme, capsule_fill_rgb, glass_fill,
+    glass_highlight, glass_rim, lerp_rgb, rgb, rim_color,
 };
 
 /// The five status cells in fixed visual order.
@@ -311,6 +311,8 @@ impl UiStatusStrip {
                 },
                 BackgroundColor(Color::NONE),
                 BorderColor::all(Color::NONE),
+                BackgroundGradient::default(),
+                BorderGradient::default(),
                 StatusStripRow(strip_id),
             ))
             .with_children(|row| {
@@ -499,6 +501,8 @@ fn sync_status_strip_containers(
             &mut Node,
             &mut BackgroundColor,
             &mut BorderColor,
+            &mut BackgroundGradient,
+            &mut BorderGradient,
         ),
         Without<StatusStripSummary>,
     >,
@@ -513,7 +517,7 @@ fn sync_status_strip_containers(
 ) {
     let theme_changed = theme.is_changed();
     let t = theme.tokens();
-    for (row, mut node, mut bg, mut border) in &mut rows {
+    for (row, mut node, mut bg, mut border, mut highlight, mut rim) in &mut rows {
         let Ok(state) = strips.get(row.0) else {
             continue;
         };
@@ -528,13 +532,19 @@ fn sync_status_strip_containers(
         if node.display != disp {
             node.display = disp;
         }
+        *highlight = glass_highlight(t);
+        *rim = glass_rim(t);
         if t.is_macos_family() {
             node.border_radius = BorderRadius::all(Val::Px(12.0_f32));
             node.column_gap = Val::Px(2.0_f32);
             node.padding = UiRect::all(Val::Px(3.0_f32));
             node.border = UiRect::all(Val::Px(1.0_f32));
-            bg.0 = rgb(capsule_fill_rgb(t));
-            *border = BorderColor::all(rim_color(t));
+            bg.0 = glass_fill(t, capsule_fill_rgb(t));
+            *border = BorderColor::all(if t.macos_glass {
+                Color::NONE
+            } else {
+                rim_color(t)
+            });
         } else {
             node.border_radius = BorderRadius::all(Val::Px(0.0_f32));
             node.column_gap = Val::Px(4.0_f32);

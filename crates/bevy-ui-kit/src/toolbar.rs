@@ -14,8 +14,8 @@ use crate::button::{Badge, ControlSize, Kind, UiButton};
 use crate::focus::FocusRing;
 use crate::icons::{EM_SMALL, Icon, icon_node};
 use crate::theme::{
-    SurfaceKind, TextRole, TokenColor, UiTheme, capsule_fill_rgb, lerp_rgb, rgb, rim_color,
-    surface_node,
+    SurfaceKind, TextRole, TokenColor, UiTheme, capsule_fill_rgb, glass_fill, lerp_rgb, rgb,
+    rim_color, surface_node,
 };
 
 pub const FLAT_RADIUS: f32 = 6.0_f32;
@@ -654,7 +654,7 @@ impl Plugin for ToolbarPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    sync_toolbar_pills,
+                    sync_toolbar_pills.after(crate::theme::ThemeSyncSet),
                     sync_separators,
                     layout_title.after(UiSystems::Layout),
                 ),
@@ -711,11 +711,31 @@ fn on_toolbar_click(
 
 fn sync_toolbar_pills(
     theme: Res<UiTheme>,
-    mut q: Query<(&Hovered, &mut BackgroundColor, &mut BorderColor), With<ToolbarActionBinding>>,
+    mut q: Query<
+        (
+            &Hovered,
+            Option<&crate::theme::SurfaceStyle>,
+            &mut BackgroundColor,
+            &mut BorderColor,
+        ),
+        With<ToolbarActionBinding>,
+    >,
 ) {
     let t = theme.tokens();
-    for (hovered, mut bg, mut border) in &mut q {
-        if hovered.get() && bg.0 != Color::NONE {
+    for (hovered, style, mut bg, mut border) in &mut q {
+        if t.is_macos_family() {
+            if matches!(style.map(|s| s.0), Some(SurfaceKind::Capsule)) {
+                let fill = capsule_fill_rgb(t);
+                bg.0 = glass_fill(
+                    t,
+                    if hovered.get() {
+                        lerp_rgb(fill, t.text, 0.025)
+                    } else {
+                        fill
+                    },
+                );
+            }
+        } else if hovered.get() && bg.0 != Color::NONE {
             bg.0 = rgb(lerp_rgb(capsule_fill_rgb(t), t.text, 0.07_f32));
             *border = BorderColor::all(rim_color(t));
         }
