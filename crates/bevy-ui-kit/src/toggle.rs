@@ -11,15 +11,12 @@ use bevy::ui_widgets::{
     Activate, Button as CoreButton, Checkbox as CoreCheckbox, RadioButton as CoreRadioButton,
     RadioGroup as CoreRadioGroup, ValueChange,
 };
-use bevy_ui_core::tokens::macos_spacing as mac;
-use bevy_ui_core::tokens::{Rgb, Scheme, Tokens};
+use bevy_ui_core::tokens::{Rgb, Scheme, Tokens, macos_motion as mac, macos_spacing};
 
 use crate::a11y::{ax_button, ax_checkbox, ax_switch};
 use crate::controls::{fg_wash, windows_control_edge};
 use crate::focus::FocusRing;
 use crate::icons::{EM_SMALL, Icon, icon_node};
-use bevy_ui_core::tokens::macos_motion as mac;
-
 use crate::motion::{Ease, UiTransition, select_duration_ms};
 use crate::theme::{
     FontRole, TextRole, TextSizeRole, TokenColor, UiTheme, UiWindowActive, lerp_rgb, rgb, rim_color,
@@ -761,7 +758,7 @@ fn sync_checkbox_styles(
     let t = theme.tokens();
     let dark = t.scheme != Scheme::Light;
     let box_px = if t.is_macos_family() {
-        mac::CHOICE_INDICATOR
+        macos_spacing::CHOICE_INDICATOR
     } else {
         20.0_f32
     };
@@ -776,7 +773,11 @@ fn sync_checkbox_styles(
         if !global_dirty && !cb.is_changed() && !hovered.is_changed() {
             continue;
         }
-        let gap = Val::Px(if t.is_macos_family() { mac::TIGHT } else { 8.0 });
+        let gap = Val::Px(if t.is_macos_family() {
+            macos_spacing::TIGHT
+        } else {
+            8.0
+        });
         if root.column_gap != gap {
             root.column_gap = gap;
         }
