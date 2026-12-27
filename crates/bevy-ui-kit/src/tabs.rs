@@ -428,14 +428,26 @@ fn sync_tab_stops(
     strips: Query<&UiTabStripState>,
     buttons: Query<(Entity, &TabButton, Has<TabIndex>)>,
 ) {
+    // A strip's stop is its active tab if that tab exists, otherwise its first tab, so a stale
+    // `active` id (a tab that was removed) never leaves the strip without a Tab stop.
+    let mut ids: std::collections::HashMap<Entity, Vec<(usize, u64)>> =
+        std::collections::HashMap::new();
+    for (_, btn, _) in &buttons {
+        ids.entry(btn.strip).or_default().push((btn.index, btn.id));
+    }
     for (entity, btn, has_stop) in &buttons {
         let Ok(strip) = strips.get(btn.strip) else {
             continue;
         };
-        let is_stop = match strip.active {
-            Some(active) => active == btn.id,
-            None => btn.index == 0,
+        let tabs = ids.get(&btn.strip).map(Vec::as_slice).unwrap_or_default();
+        let stop_id = match strip.active {
+            Some(active) if tabs.iter().any(|(_, id)| *id == active) => Some(active),
+            _ => tabs
+                .iter()
+                .min_by_key(|(index, _)| *index)
+                .map(|(_, id)| *id),
         };
+        let is_stop = stop_id == Some(btn.id);
         match (is_stop, has_stop) {
             (true, false) => {
                 commands.entity(entity).insert(TabIndex(0));

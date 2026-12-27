@@ -2007,6 +2007,38 @@ fn tab_stays_inside_each_modal_overlay() {
 }
 
 #[test]
+fn stale_active_tab_still_leaves_a_tab_stop() {
+    use bevy::input_focus::tab_navigation::TabIndex;
+
+    let mut app = TestUiApp::with_primary_window();
+    app.spawn_ui(|p| {
+        UiTabStrip::new(
+            "Tabs",
+            vec![TabItem::new(1, "One"), TabItem::new(2, "Two")],
+            // Tab 9 does not exist: the strip's active id is stale.
+            Some(9),
+        )
+        .spawn_in(p);
+    });
+    app.tick_n(3);
+
+    let stop = |app: &mut TestUiApp, label: &str| {
+        let e = app
+            .find_a11y(Role::Tab, label)
+            .unwrap_or_else(|| panic!("tab \"{label}\" not found"));
+        app.world().get::<TabIndex>(e).is_some()
+    };
+    assert!(
+        stop(&mut app, "One") || stop(&mut app, "Two"),
+        "a strip with a stale active id still has one Tab stop"
+    );
+    assert!(
+        !(stop(&mut app, "One") && stop(&mut app, "Two")),
+        "the strip has exactly one Tab stop"
+    );
+}
+
+#[test]
 fn tree_arrows_move_focus_between_rows() {
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};
