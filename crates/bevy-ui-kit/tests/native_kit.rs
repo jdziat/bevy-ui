@@ -1984,7 +1984,7 @@ fn macos_menu_rows_are_24_high_with_a_14_point_label_inset_and_a_4_point_panel_i
     assert_eq!(panel.row_gap, Val::ZERO);
     assert_eq!(
         panel.border_radius,
-        bevy::ui::BorderRadius::all(Val::Px(10.0))
+        bevy::ui::BorderRadius::all(Val::Px(11.0))
     );
     let children = app.world().get::<Children>(alpha).unwrap();
     let leading = app.world().get::<Children>(children[0]).unwrap();
@@ -2058,7 +2058,7 @@ fn macos_select_popup_matches_trigger_and_flips_above_without_covering_it() {
         assert_eq!(node.border, UiRect::all(Val::Px(1.0)));
         assert_eq!(
             node.border_radius,
-            bevy::ui::BorderRadius::all(Val::Px(10.0))
+            bevy::ui::BorderRadius::all(Val::Px(11.0))
         );
         let shadow = &app.world().get::<BoxShadow>(panel).unwrap().0[0];
         assert_eq!(shadow.y_offset, Val::Px(7.25));
