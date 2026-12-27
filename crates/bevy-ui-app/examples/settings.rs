@@ -78,9 +78,6 @@ struct SettingsHubState {
 #[derive(Component, Clone, Copy, Debug)]
 struct SkinSwatchCard(Skin);
 
-#[derive(Component)]
-struct SettingsSplitContainer;
-
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins.set(bevy_ui_app::window_plugin_for(
@@ -95,36 +92,8 @@ fn main() {
         )
         .init_resource::<SettingsHubState>()
         .add_systems(Startup, setup.after(BevyUiStartup))
-        .add_systems(
-            Update,
-            (
-                sync_page_visibility,
-                sync_skin_swatch_borders,
-                sync_split_padding,
-            ),
-        )
+        .add_systems(Update, (sync_page_visibility, sync_skin_swatch_borders))
         .run();
-}
-
-fn sync_split_padding(theme: Res<UiTheme>, mut q: Query<&mut Node, With<SettingsSplitContainer>>) {
-    if !theme.is_changed() {
-        return;
-    }
-    let pad = if bevy_ui_app::kit::theme::surface_floats(theme.tokens()) {
-        UiRect {
-            left: Val::Px(8.0_f32),
-            bottom: Val::Px(8.0_f32),
-            top: Val::Px(0.0_f32),
-            right: Val::Px(0.0_f32),
-        }
-    } else {
-        UiRect::ZERO
-    };
-    for mut node in &mut q {
-        if node.padding != pad {
-            node.padding = pad;
-        }
-    }
 }
 
 fn setup(
@@ -155,33 +124,18 @@ fn setup(
             UiToolbar::new().title("System Settings", None),
         );
 
-        let initial_pad = if bevy_ui_app::kit::theme::surface_floats(&current.look.tokens) {
-            UiRect {
-                left: Val::Px(8.0_f32),
-                bottom: Val::Px(8.0_f32),
-                top: Val::Px(0.0_f32),
-                right: Val::Px(0.0_f32),
-            }
-        } else {
-            UiRect::ZERO
-        };
-
-        root.spawn((
-            SettingsSplitContainer,
-            Node {
-                width: Val::Percent(100.0_f32),
-                flex_grow: 1.0_f32,
-                min_height: Val::Px(0.0_f32),
-                flex_direction: FlexDirection::Row,
-                padding: initial_pad,
-                ..default()
-            },
-        ))
+        root.spawn(Node {
+            width: Val::Percent(100.0_f32),
+            flex_grow: 1.0_f32,
+            min_height: Val::Px(0.0_f32),
+            flex_direction: FlexDirection::Row,
+            ..default()
+        })
         .with_children(|split| {
-            // Left floating macOS System Settings sidebar (adapts automatically on GNOME/Windows/KDE)
+            // Source-list sidebar: flush with the window edge, separated by its trailing hairline.
             split
                 .spawn(surface_node(
-                    SurfaceKind::FloatingPanel,
+                    SurfaceKind::Sidebar,
                     Node {
                         width: Val::Px(228.0_f32),
                         flex_shrink: 0.0_f32,
