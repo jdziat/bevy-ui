@@ -81,6 +81,9 @@ pub mod macos_spacing {
     pub const CHOICE_INDICATOR: f32 = 14.0;
     pub const TABLE_ROW: f32 = 24.0;
     pub const TABLE_HEADER: f32 = 24.0;
+    pub const TABLE_ROW_COMPACT: f32 = 22.0;
+    pub const TABLE_ROW_RELAXED: f32 = 28.0;
+    pub const TABLE_PAD_Y: f32 = 2.0;
 }
 
 /// The monospace stack, first choice first.

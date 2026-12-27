@@ -18,6 +18,7 @@ use bevy::ui::BorderRadius;
 use bevy::ui_widgets::{Activate, Button as CoreButton, ValueChange};
 use bevy_ui_core::datalist::{self, ColId, Dir, FacetId, FilterOp, ListState, Row, Value};
 use bevy_ui_core::status::Status;
+use bevy_ui_core::tokens::macos_spacing as mac;
 
 use crate::a11y::{ax_button, ax_checkbox, ax_node};
 use crate::button::{ControlSize, Kind, UiButton};
@@ -61,6 +62,19 @@ impl DataViewDensity {
             DataViewDensity::Compact => 32.0_f32,
             DataViewDensity::Default => 40.0_f32,
             DataViewDensity::Relaxed => 52.0_f32,
+        }
+    }
+
+    /// Minimum row height at the skin's native density; other skins keep the portable tier sizes.
+    pub const fn row_height_for(self, macos: bool) -> f32 {
+        if macos {
+            match self {
+                Self::Compact => mac::TABLE_ROW_COMPACT,
+                Self::Default => mac::TABLE_ROW,
+                Self::Relaxed => mac::TABLE_ROW_RELAXED,
+            }
+        } else {
+            self.row_height()
         }
     }
 
@@ -708,6 +722,8 @@ enum DvFocusKey {
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn rebuild_changed_data_views(
+    theme: Res<UiTheme>,
+    mut previous_macos: Local<Option<bool>>,
     mut commands: Commands,
     mut focus: ResMut<InputFocus>,
     views: Query<(Entity, Ref<DataViewState>)>,
@@ -734,10 +750,17 @@ fn rebuild_changed_data_views(
         }
     });
 
+    let macos = theme.tokens().is_macos_family();
+    let density_changed = previous_macos.replace(macos) != Some(macos);
+    let header_h = if macos { mac::TABLE_HEADER } else { 36.0 };
+    let table_pad = if macos { mac::WINDOW_INSET } else { 12.0 };
+    let cell_gap = if macos { mac::STEP } else { 10.0 };
+    let checkbox_px = if macos { mac::CHOICE_INDICATOR } else { 16.0 };
     for (view_id, state) in &views {
-        if !state.is_changed() {
+        if !state.is_changed() && !density_changed {
             continue;
         }
+        let row_h = state.density.row_height_for(macos);
         let computed = state.compute_view();
         let slice = datalist::paginate(&computed, state.list.page, state.list.page_size);
         let selected_count = state.list.selection.count(&computed);
@@ -879,11 +902,11 @@ fn rebuild_changed_data_views(
                     .spawn((
                         Node {
                             width: Val::Percent(100.0_f32),
-                            min_height: Val::Px(36.0_f32),
-                            padding: UiRect::horizontal(Val::Px(12.0_f32)),
+                            min_height: Val::Px(header_h),
+                            padding: UiRect::horizontal(Val::Px(table_pad)),
                             flex_direction: FlexDirection::Row,
                             align_items: AlignItems::Center,
-                            column_gap: Val::Px(10.0_f32),
+                            column_gap: Val::Px(cell_gap),
                             border: UiRect::bottom(Val::Px(1.0_f32)),
                             ..default()
                         },
@@ -897,7 +920,7 @@ fn rebuild_changed_data_views(
                             .spawn((
                                 Node {
                                     width: Val::Px(24.0_f32),
-                                    height: Val::Px(24.0_f32),
+                                    height: Val::Px(if macos { header_h - 1.0 } else { 24.0 }),
                                     justify_content: JustifyContent::Center,
                                     align_items: AlignItems::Center,
                                     ..default()
@@ -910,7 +933,7 @@ fn rebuild_changed_data_views(
                                 DvSelectPageBtn(view_id),
                             ))
                             .with_children(|slot| {
-                                spawn_check_box(slot, page_all_selected);
+                                spawn_check_box(slot, page_all_selected, checkbox_px);
                             })
                             .id();
                         if focused_key.as_ref() == Some(&DvFocusKey::SelectPage(view_id)) {
@@ -934,7 +957,7 @@ fn rebuild_changed_data_views(
                                     Node {
                                         flex_grow: col.weight,
                                         flex_basis: Val::Px(0.0_f32),
-                                        min_height: Val::Px(28.0_f32),
+                                        min_height: Val::Px(if macos { header_h - 1.0 } else { 28.0 }),
                                         flex_direction: FlexDirection::Row,
                                         align_items: AlignItems::Center,
                                         justify_content: if col.right_align {
@@ -942,7 +965,7 @@ fn rebuild_changed_data_views(
                                         } else {
                                             JustifyContent::FlexStart
                                         },
-                                        column_gap: Val::Px(5.0_f32),
+                                        column_gap: Val::Px(if macos { mac::TIGHT } else { 5.0 }),
                                         ..default()
                                     },
                                     CoreButton,
@@ -998,11 +1021,11 @@ fn rebuild_changed_data_views(
                                 .spawn((
                                     Node {
                                         width: Val::Percent(100.0_f32),
-                                        height: Val::Px(state.density.row_height()),
-                                        padding: UiRect::horizontal(Val::Px(12.0_f32)),
+                                        height: Val::Px(row_h),
+                                        padding: UiRect::horizontal(Val::Px(table_pad)),
                                         flex_direction: FlexDirection::Row,
                                         align_items: AlignItems::Center,
-                                        column_gap: Val::Px(10.0_f32),
+                                        column_gap: Val::Px(cell_gap),
                                         border: UiRect::bottom(Val::Px(1.0_f32)),
                                         ..default()
                                     },
@@ -1099,7 +1122,6 @@ fn rebuild_changed_data_views(
                             });
                     }
                     DataViewMode::Ready => {
-                        let row_h = state.density.row_height();
                         for (pos_in_page, view_pos) in slice.range.clone().enumerate() {
                             let row_idx = computed.order[view_pos];
                             let row_data = &state.rows[row_idx];
@@ -1110,10 +1132,10 @@ fn rebuild_changed_data_views(
                                     Node {
                                         width: Val::Percent(100.0_f32),
                                         min_height: Val::Px(row_h),
-                                        padding: UiRect::horizontal(Val::Px(12.0_f32)),
+                                        padding: UiRect::horizontal(Val::Px(table_pad)),
                                         flex_direction: FlexDirection::Row,
                                         align_items: AlignItems::Center,
-                                        column_gap: Val::Px(10.0_f32),
+                                        column_gap: Val::Px(cell_gap),
                                         border: UiRect::bottom(Val::Px(1.0_f32)),
                                         ..default()
                                     },
@@ -1131,7 +1153,7 @@ fn rebuild_changed_data_views(
                                         .spawn((
                                             Node {
                                                 width: Val::Px(24.0_f32),
-                                                height: Val::Px(24.0_f32),
+                                                height: Val::Px(if macos { row_h - 1.0 } else { 24.0 }),
                                                 justify_content: JustifyContent::Center,
                                                 align_items: AlignItems::Center,
                                                 ..default()
@@ -1150,7 +1172,7 @@ fn rebuild_changed_data_views(
                                             },
                                         ))
                                         .with_children(|slot| {
-                                            spawn_check_box(slot, selected);
+                                            spawn_check_box(slot, selected, checkbox_px);
                                         })
                                         .id();
                                     if focused_key.as_ref()
@@ -1169,8 +1191,8 @@ fn rebuild_changed_data_views(
                                                 flex_grow: 1.0_f32,
                                                 flex_direction: FlexDirection::Row,
                                                 align_items: AlignItems::Center,
-                                                column_gap: Val::Px(10.0_f32),
-                                                min_height: Val::Px(row_h - 4.0_f32),
+                                                column_gap: Val::Px(cell_gap),
+                                                min_height: Val::Px(row_h - if macos { 1.0 } else { 4.0 }),
                                                 ..default()
                                             },
                                             CoreButton,
@@ -1347,11 +1369,11 @@ fn despawn_children(commands: &mut Commands, children: Option<&Children>) {
     }
 }
 
-fn spawn_check_box(parent: &mut ChildSpawnerCommands, checked: bool) {
+fn spawn_check_box(parent: &mut ChildSpawnerCommands, checked: bool, size: f32) {
     parent.spawn((
         Node {
-            width: Val::Px(16.0_f32),
-            height: Val::Px(16.0_f32),
+            width: Val::Px(size),
+            height: Val::Px(size),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
             border: UiRect::all(Val::Px(1.5_f32)),

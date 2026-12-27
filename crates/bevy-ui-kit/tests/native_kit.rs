@@ -2085,3 +2085,49 @@ fn macos_select_popup_matches_trigger_and_flips_above_without_covering_it() {
         assert_eq!(app.world().get::<Node>(panel).unwrap().top, Val::Px(top));
     }
 }
+
+#[test]
+fn data_view_uses_native_table_density_only_on_macos() {
+    let mut app = TestUiApp::new();
+    let view = app.spawn_ui(|p| {
+        UiDataView::new(
+            "Runs",
+            vec![DataViewColumn::new("status", "Status", 1.0).status_badge()],
+            vec![DataViewRowData {
+                key: "first".into(),
+                cells: vec!["Done".into()],
+                sort_values: vec![],
+                facets: vec![],
+                search_text: String::new(),
+            }],
+        )
+        .spawn_in(p)
+    });
+    for (skin, density, header, row, gap) in [
+        (Skin::MacOs, DataViewDensity::Default, 24.0, 24.0, 8.0),
+        (Skin::MacOs, DataViewDensity::Compact, 24.0, 22.0, 8.0),
+        (Skin::MacOs, DataViewDensity::Relaxed, 24.0, 28.0, 8.0),
+        (Skin::Windows, DataViewDensity::Relaxed, 36.0, 52.0, 10.0),
+        (Skin::Windows, DataViewDensity::Default, 36.0, 40.0, 10.0),
+        (Skin::MacOs, DataViewDensity::Default, 24.0, 24.0, 8.0),
+    ] {
+        if app.world().get::<DataViewState>(view).unwrap().density != density {
+            app.world_mut()
+                .get_mut::<DataViewState>(view)
+                .unwrap()
+                .density = density;
+        }
+        app.set_theme(theme_for(skin, Theme::Light));
+        for (role, name, height) in [
+            (Role::CheckBox, "Select first", row),
+            (Role::Button, "Sort by Status", header),
+        ] {
+            let child = app.find_a11y(role, name).unwrap();
+            let parent = app.world().get::<ChildOf>(child).unwrap().parent();
+            let node = app.world().get::<Node>(parent).unwrap();
+            assert_eq!(node.min_height, Val::Px(height));
+            assert_eq!(node.padding, UiRect::horizontal(Val::Px(12.0)));
+            assert_eq!(node.column_gap, Val::Px(gap));
+        }
+    }
+}
