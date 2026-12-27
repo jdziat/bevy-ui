@@ -1682,6 +1682,64 @@ fn a_list_publishes_listbox_options_and_the_selected_one_is_marked() {
 }
 
 #[test]
+fn tab_stays_inside_an_open_dialog() {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+
+    let mut app = TestUiApp::with_primary_window();
+    let page_button = app.spawn_ui(|p| UiButton::secondary("Page action").spawn_in(p));
+    app.tick_n(2);
+
+    let dialog = {
+        let mut cmds = app.world_mut().commands();
+        bevy_ui_kit::dialog::UiDialog::new("Discard changes?", "Your edits will be lost.")
+            .spawn_overlay(&mut cmds, Some(page_button))
+    };
+    app.world_mut().flush();
+    app.tick_n(3);
+
+    let inside: Vec<Entity> = {
+        let world = app.world_mut();
+        let mut q = world.query::<(Entity, &bevy::input_focus::tab_navigation::TabIndex)>();
+        let mut found = Vec::new();
+        for (e, _) in q.iter(world) {
+            let mut cur = Some(e);
+            while let Some(c) = cur {
+                if c == dialog {
+                    found.push(e);
+                    break;
+                }
+                cur = world.get::<ChildOf>(c).map(|p| p.parent());
+            }
+        }
+        found
+    };
+    assert!(!inside.is_empty(), "the dialog has at least one Tab stop");
+    app.focus(inside[0]);
+
+    let tab = |app: &mut TestUiApp| {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Tab,
+            logical_key: Key::Tab,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.tick_n(2);
+    };
+    for _ in 0..(inside.len() * 2 + 1) {
+        tab(&mut app);
+        let focused = app.world().resource::<InputFocus>().0;
+        assert_ne!(
+            focused,
+            Some(page_button),
+            "Tab must not move focus to the page behind an open dialog"
+        );
+    }
+}
+
+#[test]
 fn list_has_one_tab_stop_at_the_selected_row() {
     use bevy::input_focus::tab_navigation::TabIndex;
 
