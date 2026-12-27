@@ -1874,6 +1874,35 @@ fn disabled_selected_row_hands_the_tab_stop_to_the_next_enabled_row() {
 }
 
 #[test]
+fn selected_nav_row_reports_selected_to_accessibility() {
+    let mut app = TestUiApp::new();
+    app.spawn_ui(|p| {
+        UiNavRow::new("Models").selected(true).spawn_in(p);
+        UiNavRow::new("Appearance").spawn_in(p);
+    });
+    app.tick_n(3);
+
+    let selected_of = |app: &mut TestUiApp, label: &str| {
+        let e = app
+            .find_a11y(Role::Button, label)
+            .unwrap_or_else(|| panic!("nav row \"{label}\" not found"));
+        app.world()
+            .get::<bevy::a11y::AccessibilityNode>(e)
+            .expect("accessibility node")
+            .is_selected()
+            .unwrap_or(false)
+    };
+    assert!(
+        selected_of(&mut app, "Models"),
+        "the current page reports selected"
+    );
+    assert!(
+        !selected_of(&mut app, "Appearance"),
+        "other pages do not report selected"
+    );
+}
+
+#[test]
 fn list_has_one_tab_stop_at_the_selected_row() {
     use bevy::input_focus::tab_navigation::TabIndex;
 

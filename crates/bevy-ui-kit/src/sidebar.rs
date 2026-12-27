@@ -437,6 +437,7 @@ impl Plugin for SidebarPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_sidebar_handle_drag_start)
             .add_observer(on_sidebar_handle_drag)
+            .add_systems(PostUpdate, sync_nav_row_accessibility)
             .add_systems(
                 PostUpdate,
                 sync_nav_rows
@@ -483,6 +484,17 @@ struct NavRowLabel(Entity);
 struct NavRowSubtitle(Entity);
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
+/// Report the selected navigation row to assistive tech, so VoiceOver announces which page is current.
+fn sync_nav_row_accessibility(
+    mut rows: Query<(Ref<UiNavRowState>, &mut bevy::a11y::AccessibilityNode)>,
+) {
+    for (state, mut ax) in &mut rows {
+        if state.is_changed() || ax.is_selected() != Some(state.selected) {
+            ax.set_selected(state.selected);
+        }
+    }
+}
+
 fn sync_nav_rows(
     theme: Res<UiTheme>,
     window_active: Option<Res<UiWindowActive>>,
