@@ -319,9 +319,12 @@ fn handle_menu_arrows(
         .map(|(e, b, _)| (b.index, e))
         .collect();
     enabled.sort_unstable_by_key(|(i, _)| *i);
-    let Some(mut pos) = enabled.iter().position(|(_, e)| *e == current) else {
-        return;
-    };
+    // A focused row that is now disabled is not in `enabled`: start from where it sits in the order, so Down
+    // goes to the next enabled row and Up to the previous one, instead of stranding focus.
+    let mut pos = enabled
+        .iter()
+        .position(|(_, e)| *e == current)
+        .unwrap_or_else(|| enabled.partition_point(|(i, _)| *i < here.index));
     let last = enabled.len().saturating_sub(1);
     for key in pressed {
         pos = match key {

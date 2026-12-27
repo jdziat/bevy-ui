@@ -351,6 +351,9 @@ fn handle_tab_arrows(
         .filter(|e| e.state == ButtonState::Pressed)
         .map(|e| e.key_code)
         .collect();
+    if pressed.is_empty() {
+        return;
+    }
     let Some(current) = focus.0 else {
         return;
     };

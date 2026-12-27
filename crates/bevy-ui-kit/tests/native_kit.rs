@@ -1670,3 +1670,64 @@ fn a_list_publishes_listbox_options_and_the_selected_one_is_marked() {
         "each row is a named ListBoxOption and only the selected row says so"
     );
 }
+
+#[test]
+fn menu_arrows_leave_a_disabled_focused_row_for_the_next_enabled_one() {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+
+    let mut app = TestUiApp::new();
+    {
+        let mut cmds = app.world_mut().commands();
+        UiMenu::new(
+            "Actions",
+            Vec2::new(40.0, 40.0),
+            vec![
+                MenuItem::action("a", "Alpha"),
+                MenuItem::action("b", "Beta"),
+                MenuItem::action("c", "Gamma"),
+            ],
+        )
+        .spawn_overlay(&mut cmds, None);
+    }
+    app.world_mut().flush();
+    app.tick_n(2);
+
+    let alpha = app.find_a11y(Role::Button, "Alpha").expect("Alpha row");
+    let beta = app.find_a11y(Role::Button, "Beta").expect("Beta row");
+    let gamma = app.find_a11y(Role::Button, "Gamma").expect("Gamma row");
+    app.focus(beta);
+
+    // The focused row becomes disabled while it has focus.
+    app.world_mut()
+        .entity_mut(beta)
+        .insert(bevy::ui::InteractionDisabled);
+    app.tick_n(2);
+
+    let press = |app: &mut TestUiApp, code: KeyCode, key: Key| {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: code,
+            logical_key: key,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.tick_n(2);
+    };
+    let focused = |app: &TestUiApp| app.world().resource::<InputFocus>().0;
+
+    press(&mut app, KeyCode::ArrowDown, Key::ArrowDown);
+    assert_eq!(
+        focused(&app),
+        Some(gamma),
+        "Down from a disabled row goes to the next enabled row"
+    );
+
+    press(&mut app, KeyCode::ArrowUp, Key::ArrowUp);
+    assert_eq!(
+        focused(&app),
+        Some(alpha),
+        "Up from Gamma goes back to Alpha, skipping the disabled Beta"
+    );
+}

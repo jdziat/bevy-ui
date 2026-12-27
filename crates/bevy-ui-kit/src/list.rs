@@ -77,7 +77,7 @@ impl UiList {
                     Hovered::default(),
                     TabIndex(0),
                     FocusRing::inset(),
-                    ax_option(&title, false),
+                    ax_option(&title, self.selected == Some(index)),
                     BackgroundColor::default(),
                 ))
                 .with_children(|r| {
@@ -352,8 +352,12 @@ pub struct ListPlugin;
 
 impl Plugin for ListPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(on_row_activate)
-            .add_systems(PostUpdate, sync_rows);
+        app.add_observer(on_row_activate).add_systems(
+            PostUpdate,
+            sync_rows
+                .before(crate::theme::ThemeSyncSet)
+                .in_set(crate::UiStyleSet),
+        );
     }
 }
 
