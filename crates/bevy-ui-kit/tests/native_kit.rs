@@ -1715,7 +1715,12 @@ fn tab_stays_inside_an_open_dialog() {
         found
     };
     assert!(!inside.is_empty(), "the dialog has at least one Tab stop");
-    app.focus(inside[0]);
+    // Opening the dialog moves focus into it; the test does not place focus by hand.
+    let opened_on = app.world().resource::<InputFocus>().0;
+    assert!(
+        opened_on.is_some_and(|f| inside.contains(&f)),
+        "opening a dialog moves focus to one of its controls (focus: {opened_on:?})"
+    );
 
     let tab = |app: &mut TestUiApp| {
         app.world_mut().write_message(KeyboardInput {

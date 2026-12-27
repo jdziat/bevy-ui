@@ -10,7 +10,7 @@
 use bevy::ecs::entity::Entities;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
-use bevy::input_focus::tab_navigation::{TabGroup, TabNavigationPlugin};
+use bevy::input_focus::tab_navigation::{TabGroup, TabIndex, TabNavigationPlugin};
 use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::prelude::*;
 use bevy::ui::{BoxShadow, GlobalZIndex, Outline, ShadowStyle};
@@ -133,6 +133,64 @@ pub struct FocusTrapSet;
 /// Plugin managing visible two-tone focus rings and modal focus traps.
 pub struct FocusPlugin;
 
+/// When a modal overlay (dialog, menu) opens, move keyboard focus to its first focusable control.
+/// A modal Tab group is skipped by Tab when focus sits outside it, so without this Tab cannot reach
+/// the overlay at all.
+fn focus_new_modal_overlay(
+    added: Query<Entity, Added<FocusTrap>>,
+    children: Query<&Children>,
+    parents: Query<&ChildOf>,
+    focusable: Query<(), With<TabIndex>>,
+    mut focus: ResMut<InputFocus>,
+    mut focus_visible: ResMut<InputFocusVisible>,
+) {
+    for overlay in &added {
+        // An overlay that already placed focus on one of its own controls (a search field, say) keeps it.
+        if let Some(current) = focus.0
+            && is_within(current, overlay, &parents)
+        {
+            continue;
+        }
+        let Some(first) = first_focusable_descendant(overlay, &children, &focusable) else {
+            continue;
+        };
+        focus.set(first);
+        focus_visible.0 = true;
+    }
+}
+
+fn is_within(mut entity: Entity, root: Entity, parents: &Query<&ChildOf>) -> bool {
+    loop {
+        if entity == root {
+            return true;
+        }
+        match parents.get(entity) {
+            Ok(parent) => entity = parent.parent(),
+            Err(_) => return false,
+        }
+    }
+}
+
+fn first_focusable_descendant(
+    root: Entity,
+    children: &Query<&Children>,
+    focusable: &Query<(), With<TabIndex>>,
+) -> Option<Entity> {
+    let mut stack: Vec<Entity> = children
+        .get(root)
+        .map(|c| c.iter().rev().collect())
+        .unwrap_or_default();
+    while let Some(e) = stack.pop() {
+        if focusable.contains(e) {
+            return Some(e);
+        }
+        if let Ok(kids) = children.get(e) {
+            stack.extend(kids.iter().rev());
+        }
+    }
+    None
+}
+
 /// Tab navigation only visits `TabIndex` entities inside a `TabGroup`. Give every top-level UI root
 /// without one a `TabGroup`, so Tab and Shift-Tab reach the controls under it in any app.
 fn group_top_level_ui_roots(
@@ -153,6 +211,7 @@ impl Plugin for FocusPlugin {
             .add_message::<KeyboardInput>()
             .add_observer(restore_focus_on_trap_remove)
             .add_systems(PreUpdate, group_top_level_ui_roots)
+            .add_systems(PostUpdate, focus_new_modal_overlay)
             .add_systems(
                 Update,
                 handle_focus_trap_keys
