@@ -548,7 +548,7 @@ fn sync_select_visuals(
         let pad = if mac {
             UiRect {
                 left: Val::Px(11.0), // 12 pt title inset including the border
-                right: Val::Px(3.0), // 4 pt badge inset including the border
+                right: Val::Px(5.0), // 6 pt caret slot inset; center is 14 pt from the edge
                 ..UiRect::ZERO
             }
         } else {
@@ -717,26 +717,14 @@ fn sync_select_visuals(
         if node.flex_shrink != shrink {
             node.flex_shrink = shrink;
         }
-        bbg.0 = if mac {
-            if is_active {
-                rgb(t.accent)
-            } else {
-                rgb(if dark {
-                    [0x50, 0x50, 0x55]
-                } else {
-                    [0xc7, 0xc7, 0xcc]
-                })
-            }
-        } else {
-            Color::NONE
-        };
+        bbg.0 = Color::NONE;
     }
     for (icon, mut role) in &mut chevron_icons {
         if !theme_changed && !active_changed && !icon.is_changed() {
             continue;
         }
         let want = if t.is_macos_family() && is_active {
-            TokenColor::OnAccent
+            TokenColor::Text
         } else {
             TokenColor::TextDim
         };

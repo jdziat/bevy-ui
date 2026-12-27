@@ -1872,7 +1872,7 @@ fn macos_select_trigger_uses_regular_popup_button_geometry() {
         node.padding,
         UiRect {
             left: Val::Px(11.0),
-            right: Val::Px(3.0),
+            right: Val::Px(5.0),
             top: Val::ZERO,
             bottom: Val::ZERO
         }
@@ -1883,4 +1883,48 @@ fn macos_select_trigger_uses_regular_popup_button_geometry() {
     assert_eq!((badge.width, badge.height), (Val::Px(16.0), Val::Px(16.0)));
     assert_eq!(badge.align_items, AlignItems::Center);
     assert_eq!(badge.justify_content, JustifyContent::Center);
+    assert_eq!(
+        app.world().get::<BackgroundColor>(children[1]).unwrap().0,
+        Color::NONE
+    );
+}
+
+#[test]
+fn menu_arrow_targets_never_skip_a_row_and_never_index_an_empty_list() {
+    use bevy::input::keyboard::KeyCode;
+    use bevy_ui_kit::menu::arrow_target;
+    let e = |n: u64| Entity::from_raw_u32(n as u32).unwrap();
+    // Rows 0..5 are enabled except row 2 (disabled while focused, so it is missing from the enabled list).
+    let enabled = [(0usize, e(10)), (1, e(11)), (3, e(13)), (4, e(14))];
+    let stranded = e(12);
+    assert_eq!(
+        arrow_target(&enabled, stranded, 2, &[KeyCode::ArrowDown]),
+        Some(e(13)),
+        "Down lands on the next enabled row"
+    );
+    assert_eq!(
+        arrow_target(&enabled, stranded, 2, &[KeyCode::ArrowUp]),
+        Some(e(11)),
+        "Up lands on the row before"
+    );
+    assert_eq!(
+        arrow_target(&enabled, e(13), 3, &[KeyCode::ArrowDown]),
+        Some(e(14)),
+        "a normal Down steps one row"
+    );
+    assert_eq!(
+        arrow_target(
+            &enabled,
+            e(11),
+            1,
+            &[KeyCode::ArrowDown, KeyCode::ArrowDown, KeyCode::ArrowDown]
+        ),
+        Some(e(14)),
+        "clamped at the end"
+    );
+    assert_eq!(
+        arrow_target(&[], stranded, 2, &[KeyCode::ArrowDown]),
+        None,
+        "an all-disabled menu has no target"
+    );
 }

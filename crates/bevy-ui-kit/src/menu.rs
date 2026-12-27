@@ -290,6 +290,42 @@ fn on_menu_row_activate(
     }
 }
 
+/// Where arrow keys take the focus inside one menu. `enabled` lists the enabled rows as `(index, entity)` in menu order.
+/// `current` is the focused row; when it is no longer enabled (a row disabled while focused), it sits between its neighbours, so
+/// Down goes to the first enabled row after it and Up to the last enabled row before it. Returns `None` for no enabled row.
+pub fn arrow_target(
+    enabled: &[(usize, Entity)],
+    current: Entity,
+    current_index: usize,
+    keys: &[KeyCode],
+) -> Option<Entity> {
+    if enabled.is_empty() {
+        return None;
+    }
+    let last = enabled.len() - 1;
+    // `Ok(p)`: the focus is on enabled row `p`. `Err(g)`: it sits in the gap before enabled row `g` (its own index is disabled).
+    let mut at: Result<usize, usize> = match enabled.iter().position(|(_, e)| *e == current) {
+        Some(p) => Ok(p),
+        None => Err(enabled.partition_point(|(i, _)| *i < current_index)),
+    };
+    for key in keys {
+        at = match (*key, at) {
+            (KeyCode::ArrowDown, Err(g)) => Ok(g.min(last)),
+            (KeyCode::ArrowUp, Err(g)) => Ok(g.saturating_sub(1)),
+            (KeyCode::ArrowDown, Ok(p)) => Ok((p + 1).min(last)),
+            (KeyCode::ArrowUp, Ok(p)) => Ok(p.saturating_sub(1)),
+            (KeyCode::Home, _) => Ok(0),
+            (KeyCode::End, _) => Ok(last),
+            (_, a) => a,
+        };
+    }
+    let pos = match at {
+        Ok(p) => p,
+        Err(g) => g.min(last),
+    };
+    Some(enabled[pos].1)
+}
+
 /// Up and Down move focus between the enabled rows of the open menu, stopping at the ends, and skip disabled items.
 /// Home and End jump to the first and last enabled row. The menu does not wrap, as an AppKit NSMenu does not.
 fn handle_menu_arrows(
@@ -319,23 +355,9 @@ fn handle_menu_arrows(
         .map(|(e, b, _)| (b.index, e))
         .collect();
     enabled.sort_unstable_by_key(|(i, _)| *i);
-    // A focused row that is now disabled is not in `enabled`: start from where it sits in the order, so Down
-    // goes to the next enabled row and Up to the previous one, instead of stranding focus.
-    let mut pos = enabled
-        .iter()
-        .position(|(_, e)| *e == current)
-        .unwrap_or_else(|| enabled.partition_point(|(i, _)| *i < here.index));
-    let last = enabled.len().saturating_sub(1);
-    for key in pressed {
-        pos = match key {
-            KeyCode::ArrowUp => pos.saturating_sub(1),
-            KeyCode::ArrowDown => (pos + 1).min(last),
-            KeyCode::Home => 0,
-            KeyCode::End => last,
-            _ => pos,
-        };
-    }
-    let target = enabled[pos].1;
+    let Some(target) = arrow_target(&enabled, current, here.index, &pressed) else {
+        return;
+    };
     if target != current {
         focus.set(target);
         focus_visible.0 = true;
