@@ -10,6 +10,7 @@
 use bevy::ecs::entity::Entities;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input_focus::tab_navigation::{TabGroup, TabNavigationPlugin};
 use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::prelude::*;
 use bevy::ui::{BoxShadow, GlobalZIndex, Outline, ShadowStyle};
@@ -132,11 +133,26 @@ pub struct FocusTrapSet;
 /// Plugin managing visible two-tone focus rings and modal focus traps.
 pub struct FocusPlugin;
 
+/// Tab navigation only visits `TabIndex` entities inside a `TabGroup`. Give every top-level UI root
+/// without one a `TabGroup`, so Tab and Shift-Tab reach the controls under it in any app.
+fn group_top_level_ui_roots(
+    mut commands: Commands,
+    roots: Query<Entity, (With<Node>, Without<ChildOf>, Without<TabGroup>)>,
+) {
+    for root in &roots {
+        commands.entity(root).insert(TabGroup::new(0));
+    }
+}
+
 impl Plugin for FocusPlugin {
     fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<TabNavigationPlugin>() {
+            app.add_plugins(TabNavigationPlugin);
+        }
         app.init_resource::<EscapeConsumedThisFrame>()
             .add_message::<KeyboardInput>()
             .add_observer(restore_focus_on_trap_remove)
+            .add_systems(PreUpdate, group_top_level_ui_roots)
             .add_systems(
                 Update,
                 handle_focus_trap_keys

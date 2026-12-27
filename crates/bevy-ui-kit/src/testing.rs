@@ -26,6 +26,17 @@ impl Default for TestUiApp {
 
 impl TestUiApp {
     pub fn new() -> Self {
+        Self::build(false)
+    }
+
+    /// Like [`TestUiApp::new`], but the primary window exists before the first update, as it does
+    /// in a real app. Window-scoped plugins (Tab navigation, key dispatch) attach in `Startup`, so
+    /// tests that depend on them need the window spawned first.
+    pub fn with_primary_window() -> Self {
+        Self::build(true)
+    }
+
+    fn build(with_window: bool) -> Self {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -37,6 +48,10 @@ impl TestUiApp {
         ))
         .init_asset::<Font>()
         .init_asset::<Image>();
+        if with_window {
+            app.world_mut()
+                .spawn((bevy::window::Window::default(), bevy::window::PrimaryWindow));
+        }
         app.update();
         Self { app }
     }

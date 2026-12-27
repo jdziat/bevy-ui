@@ -1853,6 +1853,65 @@ fn enter_on_a_focused_menu_row_is_dispatched_to_the_row_and_chooses_it() {
     );
 }
 
+#[test]
+fn tab_and_shift_tab_move_focus_between_controls_in_a_plain_root() {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+
+    // The primary window exists before startup, as it does in a real app, so Tab is wired to it.
+    let mut app = TestUiApp::with_primary_window();
+    // A plain root with no TabGroup of its own: the kit must group it so Tab reaches its controls.
+    let (first, second, third) = app.spawn_ui(|p| {
+        let a = UiButton::secondary("First").spawn_in(p);
+        let b = UiButton::secondary("Second").spawn_in(p);
+        let c = UiButton::secondary("Third").spawn_in(p);
+        (a, b, c)
+    });
+    app.tick_n(2);
+
+    let press = |app: &mut TestUiApp, key_code: KeyCode, shift: bool| {
+        if shift {
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::ShiftLeft,
+                logical_key: Key::Shift,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+        }
+        app.world_mut().write_message(KeyboardInput {
+            key_code,
+            logical_key: Key::Tab,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.tick_n(2);
+    };
+
+    app.focus(first);
+    press(&mut app, KeyCode::Tab, false);
+    assert_eq!(
+        app.world().resource::<InputFocus>().0,
+        Some(second),
+        "Tab moves focus from the first control to the second"
+    );
+    press(&mut app, KeyCode::Tab, false);
+    assert_eq!(
+        app.world().resource::<InputFocus>().0,
+        Some(third),
+        "Tab moves focus on to the third control"
+    );
+    press(&mut app, KeyCode::Tab, true);
+    assert_eq!(
+        app.world().resource::<InputFocus>().0,
+        Some(second),
+        "Shift-Tab moves focus back to the second control"
+    );
+}
+
 fn theme_for(skin: Skin, theme: Theme) -> UiTheme {
     UiTheme::from_look(
         Look::resolve(
