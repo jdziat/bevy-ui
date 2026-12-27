@@ -501,6 +501,11 @@ fn overlays_palette_menu_dialog_sheet_toast_tabs_list_tree_table_and_markdown() 
         Some(1)
     );
 
+    // Advance the same clock used by the real overlay systems.
+    app.world_mut()
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(50),
+        ));
     // Dialog confirm
     let confirmed = Arc::new(AtomicBool::new(false));
     let confirmed_c = confirmed.clone();
@@ -521,6 +526,10 @@ fn overlays_palette_menu_dialog_sheet_toast_tabs_list_tree_table_and_markdown() 
     app.tick();
     let del_btn = app.find_a11y(Role::Button, "Delete").unwrap();
     app.activate(del_btn);
+    if app.world().resource::<UiTheme>().tokens().is_macos_family() {
+        assert!(!confirmed.load(Ordering::SeqCst));
+    }
+    app.tick_n(2);
     assert!(confirmed.load(Ordering::SeqCst));
 
     // Sheet & Menu & Palette & Toast
@@ -539,7 +548,7 @@ fn overlays_palette_menu_dialog_sheet_toast_tabs_list_tree_table_and_markdown() 
         });
     app.tick();
     app.world_mut().trigger(FocusTrapEscape { entity: sheet_e });
-    app.tick();
+    app.tick_n(3);
     assert!(sheet_closed.load(Ordering::SeqCst));
 
     let menu_id = Arc::new(std::sync::Mutex::new(String::new()));

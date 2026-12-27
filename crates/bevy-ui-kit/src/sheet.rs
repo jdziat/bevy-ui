@@ -1,6 +1,10 @@
 //! Slide-over Sheet / modal drawer with header, close button, scrollable body, and FocusTrap.
 
 use bevy::prelude::*;
+use bevy::ui::UiTransform;
+
+use crate::motion::{MotionTickSet, OverlayKind, OverlayMotion, OverlayPanel};
+use crate::theme::UiTheme;
 use bevy::ui_widgets::Activate;
 
 use crate::a11y::ax_node;
@@ -62,6 +66,7 @@ impl UiSheet {
             GlobalZIndex(280),
             BackgroundColor(Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.42_f32)),
             SheetRoot,
+            OverlayMotion::new(OverlayKind::Sheet),
             FocusTrap::modal(previous_focus),
             ax_node(accesskit::Role::Dialog, &self.title),
         ));
@@ -83,6 +88,7 @@ impl UiSheet {
                         ..default()
                     },
                 ))
+                .insert((OverlayPanel(sheet), UiTransform::IDENTITY))
                 .with_children(|panel| {
                     panel
                         .spawn(Node {
@@ -120,13 +126,20 @@ pub struct SheetPlugin;
 impl Plugin for SheetPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_sheet_close)
-            .add_observer(on_sheet_escape);
+            .add_observer(on_sheet_escape)
+            .add_systems(Update, finish_sheet_close.after(MotionTickSet));
     }
 }
 
+#[derive(Component)]
+struct ClosingSheet;
+
+#[derive(Component)]
+struct ClosedSheet;
+
 fn on_sheet_close(activate: On<Activate>, btns: Query<&SheetCloseButton>, mut commands: Commands) {
     if let Ok(b) = btns.get(activate.entity) {
-        commands.trigger(SheetClosed { entity: b.0 });
+        request_close(&mut commands, b.0);
     }
 }
 
@@ -136,6 +149,45 @@ fn on_sheet_escape(
     mut commands: Commands,
 ) {
     if sheets.contains(esc.entity) {
-        commands.trigger(SheetClosed { entity: esc.entity });
+        request_close(&mut commands, esc.entity);
+    }
+}
+
+fn request_close(commands: &mut Commands, entity: Entity) {
+    commands.queue(move |world: &mut World| {
+        if world.get::<ClosingSheet>(entity).is_some() || world.get::<ClosedSheet>(entity).is_some()
+        {
+            return;
+        }
+        let theme = world.resource::<UiTheme>();
+        if !theme.reduced_motion()
+            && theme.tokens().is_macos_family()
+            && let Some(mut motion) = world.get_mut::<OverlayMotion>(entity)
+        {
+            motion.close();
+            world.entity_mut(entity).insert(ClosingSheet);
+        } else {
+            if let Ok(mut overlay) = world.get_entity_mut(entity) {
+                overlay
+                    .insert((Visibility::Hidden, ClosedSheet))
+                    .remove::<FocusTrap>();
+            }
+            world.trigger(SheetClosed { entity });
+        }
+    });
+}
+
+fn finish_sheet_close(
+    sheets: Query<(Entity, &OverlayMotion), (With<ClosingSheet>, Without<ClosedSheet>)>,
+    mut commands: Commands,
+) {
+    for (entity, motion) in &sheets {
+        if motion.finished() {
+            commands
+                .entity(entity)
+                .insert((Visibility::Hidden, ClosedSheet))
+                .remove::<FocusTrap>();
+            commands.trigger(SheetClosed { entity });
+        }
     }
 }

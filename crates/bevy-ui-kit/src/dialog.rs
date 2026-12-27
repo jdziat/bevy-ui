@@ -2,6 +2,10 @@
 //! and keyboard Escape/Enter handling.
 
 use bevy::prelude::*;
+use bevy::ui::UiTransform;
+
+use crate::motion::{MotionTickSet, OverlayKind, OverlayMotion, OverlayPanel};
+use crate::theme::UiTheme;
 use bevy::ui_widgets::Activate;
 
 use crate::a11y::ax_node;
@@ -84,6 +88,7 @@ impl UiDialog {
             GlobalZIndex(300),
             BackgroundColor(Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.48_f32)),
             DialogRoot,
+            OverlayMotion::new(OverlayKind::Dialog),
             FocusTrap::modal(previous_focus),
             ax_node(accesskit::Role::Dialog, &self.title),
         ));
@@ -111,6 +116,7 @@ impl UiDialog {
                         ..default()
                     },
                 ))
+                .insert((OverlayPanel(dialog), UiTransform::IDENTITY))
                 .with_children(|panel| {
                     panel.spawn((
                         Text::new(title),
@@ -157,16 +163,20 @@ pub struct DialogPlugin;
 impl Plugin for DialogPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_dialog_button)
-            .add_observer(on_dialog_escape);
+            .add_observer(on_dialog_escape)
+            .add_systems(Update, finish_dialog_close.after(MotionTickSet));
     }
 }
 
+#[derive(Component)]
+struct ClosingDialog(bool);
+
+#[derive(Component)]
+struct ClosedDialog;
+
 fn on_dialog_button(activate: On<Activate>, btns: Query<&DialogButton>, mut commands: Commands) {
     if let Ok(b) = btns.get(activate.entity) {
-        commands.trigger(DialogResolved {
-            entity: b.dialog,
-            confirmed: b.confirm,
-        });
+        request_close(&mut commands, b.dialog, b.confirm);
     }
 }
 
@@ -176,9 +186,49 @@ fn on_dialog_escape(
     mut commands: Commands,
 ) {
     if dialogs.contains(esc.entity) {
-        commands.trigger(DialogResolved {
-            entity: esc.entity,
-            confirmed: false,
-        });
+        request_close(&mut commands, esc.entity, false);
+    }
+}
+
+fn request_close(commands: &mut Commands, entity: Entity, confirmed: bool) {
+    commands.queue(move |world: &mut World| {
+        if world.get::<ClosingDialog>(entity).is_some()
+            || world.get::<ClosedDialog>(entity).is_some()
+        {
+            return;
+        }
+        let theme = world.resource::<UiTheme>();
+        if !theme.reduced_motion()
+            && theme.tokens().is_macos_family()
+            && let Some(mut motion) = world.get_mut::<OverlayMotion>(entity)
+        {
+            motion.close();
+            world.entity_mut(entity).insert(ClosingDialog(confirmed));
+        } else {
+            if let Ok(mut overlay) = world.get_entity_mut(entity) {
+                overlay
+                    .insert((Visibility::Hidden, ClosedDialog))
+                    .remove::<FocusTrap>();
+            }
+            world.trigger(DialogResolved { entity, confirmed });
+        }
+    });
+}
+
+fn finish_dialog_close(
+    dialogs: Query<(Entity, &ClosingDialog, &OverlayMotion), Without<ClosedDialog>>,
+    mut commands: Commands,
+) {
+    for (entity, closing, motion) in &dialogs {
+        if motion.finished() {
+            commands
+                .entity(entity)
+                .insert((Visibility::Hidden, ClosedDialog))
+                .remove::<FocusTrap>();
+            commands.trigger(DialogResolved {
+                entity,
+                confirmed: closing.0,
+            });
+        }
     }
 }

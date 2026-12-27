@@ -137,6 +137,8 @@ impl UiPopover {
 
             layer
                 .spawn((
+                    crate::motion::OverlayMotion::new(crate::motion::OverlayKind::Anchored),
+                    bevy::ui::UiTransform::IDENTITY,
                     PopoverPanel {
                         desired_left: left,
                         desired_top: top,

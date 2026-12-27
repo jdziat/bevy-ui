@@ -103,7 +103,12 @@ impl Plugin for ToastPlugin {
             .add_observer(on_toast_action)
             .add_observer(on_toast_dismiss)
             .add_systems(Startup, spawn_toast_host)
-            .add_systems(Update, (tick_toasts, render_toasts).chain());
+            .add_systems(
+                Update,
+                (tick_toasts, render_toasts)
+                    .chain()
+                    .before(crate::motion::MotionTickSet),
+            );
     }
 }
 
@@ -138,24 +143,40 @@ fn tick_toasts(time: Option<Res<Time>>, mut queue: ResMut<ToastQueue>) {
     }
 }
 
+#[derive(Component)]
+struct ToastRow(u64);
+
 fn render_toasts(
     mut queue: ResMut<ToastQueue>,
     hosts: Query<(Entity, Option<&Children>), With<ToastHostRoot>>,
+    rows: Query<&ToastRow>,
     mut commands: Commands,
 ) {
     if !queue.dirty {
         return;
     }
-    queue.dirty = false;
     let Ok((host, children)) = hosts.single() else {
         return;
     };
+    queue.dirty = false;
+    let mut existing = Vec::new();
     if let Some(children) = children {
-        for c in children.iter() {
-            commands.entity(c).despawn();
+        for child in children.iter() {
+            if let Ok(row) = rows.get(child) {
+                if queue.items.iter().any(|item| item.id == row.0) {
+                    existing.push(row.0);
+                } else {
+                    commands.entity(child).despawn();
+                }
+            }
         }
     }
-    let items = queue.items.clone();
+    let items: Vec<_> = queue
+        .items
+        .iter()
+        .filter(|item| !existing.contains(&item.id))
+        .cloned()
+        .collect();
     commands.entity(host).with_children(|p| {
         for item in items {
             let (icon, tone_color) = match item.tone {
@@ -163,19 +184,24 @@ fn render_toasts(
                 ToastTone::Success => (Icon::Check, TokenColor::Done),
                 ToastTone::Error => (Icon::Close, TokenColor::Danger),
             };
-            p.spawn(surface_node(
-                SurfaceKind::Popover,
-                Node {
-                    min_width: Val::Px(260.0_f32),
-                    max_width: Val::Px(460.0_f32),
-                    padding: UiRect::axes(Val::Px(12.0_f32), Val::Px(10.0_f32)),
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::SpaceBetween,
-                    column_gap: Val::Px(10.0_f32),
-                    border: UiRect::all(Val::Px(1.0_f32)),
-                    ..default()
-                },
+            p.spawn((
+                ToastRow(item.id),
+                crate::motion::OverlayMotion::new(crate::motion::OverlayKind::Toast),
+                bevy::ui::UiTransform::IDENTITY,
+                surface_node(
+                    SurfaceKind::Popover,
+                    Node {
+                        min_width: Val::Px(260.0_f32),
+                        max_width: Val::Px(460.0_f32),
+                        padding: UiRect::axes(Val::Px(12.0_f32), Val::Px(10.0_f32)),
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::SpaceBetween,
+                        column_gap: Val::Px(10.0_f32),
+                        border: UiRect::all(Val::Px(1.0_f32)),
+                        ..default()
+                    },
+                ),
             ))
             .with_children(|row| {
                 row.spawn(Node {

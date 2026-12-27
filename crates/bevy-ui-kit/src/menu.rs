@@ -130,6 +130,8 @@ impl UiMenu {
             GlobalZIndex(320),
             FocusTrap::modal(previous_focus),
             ax_node(accesskit::Role::Menu, &self.label),
+            crate::motion::OverlayMotion::new(crate::motion::OverlayKind::Anchored),
+            bevy::ui::UiTransform::IDENTITY,
             surface_node(
                 SurfaceKind::Popover,
                 Node {

@@ -9,6 +9,8 @@ use bevy::prelude::*;
 use bevy::ui::BorderRadius;
 use bevy_ui_core::tokens::Scheme;
 
+use bevy_ui_core::tokens::macos_motion as mac;
+
 use crate::theme::UiTheme;
 
 /// Marker component enabling wheel scrolling on a [`Node`] with `Overflow::scroll_y()` / `scroll()`.
@@ -165,14 +167,14 @@ fn on_pointer_scroll(
         let next = (pos.x - delta).clamp(0.0_f32, max_x);
         if (next - pos.x).abs() > 0.01_f32 {
             pos.x = next;
-            cfg.fade_remaining = 0.9_f32;
+            cfg.fade_remaining = (mac::SCROLL_HOLD_MS + mac::SCROLL_FADE_MS) / 1000.0;
             scroll.propagate(false);
         }
     } else {
         let next = (pos.y - dy).clamp(0.0_f32, max_y);
         if (next - pos.y).abs() > 0.01_f32 {
             pos.y = next;
-            cfg.fade_remaining = 0.9_f32;
+            cfg.fade_remaining = (mac::SCROLL_HOLD_MS + mac::SCROLL_FADE_MS) / 1000.0;
             scroll.propagate(false);
         }
     }
@@ -183,7 +185,7 @@ fn tick_overlay_scrollbars(
     mut active: Option<ResMut<crate::motion::ActiveTransitions>>,
     mut containers: Query<&mut UiScrollContainer>,
 ) {
-    let dt = time.map_or(0.016_f32, |t| t.delta_secs().min(0.1_f32));
+    let dt = crate::motion::frame_secs(time.as_deref());
     let mut any = false;
     for mut cfg in &mut containers {
         if cfg.fade_remaining > 0.0_f32 {
@@ -244,7 +246,11 @@ fn sync_overlay_scrollbars(
         // Absolute child inside scrolling container is offset by scroll position: pin to viewport.
         let top_px = pos.y + inset + (track_h - thumb_h) * frac;
 
-        let fade = (cfg.fade_remaining / 0.35_f32).clamp(0.0_f32, 1.0_f32);
+        let fade = indicator_alpha(
+            cfg.fade_remaining,
+            t.is_macos_family(),
+            theme.reduced_motion(),
+        );
         let max_alpha = if hovered.get() {
             if dark { 0.42_f32 } else { 0.36_f32 }
         } else if dark {
@@ -264,5 +270,35 @@ fn sync_overlay_scrollbars(
         if *vis != Visibility::Inherited {
             *vis = Visibility::Inherited;
         }
+    }
+}
+
+fn indicator_alpha(remaining: f32, macos: bool, reduced: bool) -> f32 {
+    if remaining <= 0.0 {
+        return 0.0;
+    }
+    if reduced {
+        return 1.0;
+    }
+    let remaining_fraction = (remaining * 1000.0 / mac::SCROLL_FADE_MS).clamp(0.0, 1.0);
+    if macos {
+        1.0 - crate::motion::Ease::MacOut.sample(1.0 - remaining_fraction)
+    } else {
+        remaining_fraction
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    #[test]
+    fn overlay_scrollbar_holds_then_fades_on_the_macos_token_schedule() {
+        let total = (mac::SCROLL_HOLD_MS + mac::SCROLL_FADE_MS) / 1000.0;
+        assert_eq!(total, 0.9);
+        assert!((indicator_alpha(total - 0.550, true, false) - 1.0).abs() < 0.0001);
+        assert!(indicator_alpha(total - 0.725, true, false) < 0.5);
+        assert_eq!(indicator_alpha(total - 0.725, true, true), 1.0);
+        assert_eq!(indicator_alpha(0.0, true, true), 0.0);
     }
 }
