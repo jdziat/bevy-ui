@@ -84,6 +84,8 @@ struct TabButton {
     id: u64,
     /// Position in the strip, so arrow keys can find the neighbour.
     index: usize,
+    /// A busy tab shows progress and does not take selection.
+    busy: bool,
 }
 
 #[derive(Component, Clone, Copy, Debug)]
@@ -169,12 +171,14 @@ impl UiTabStrip {
                     ax.set_label(item.label.clone());
                     ax.set_selected(is_active);
                     ax.add_action(accesskit::Action::Click);
+                    ax.add_action(accesskit::Action::Focus);
 
                     row.spawn((
                         TabButton {
                             strip,
                             id: tab_id,
                             index,
+                            busy: item.busy,
                         },
                         Node {
                             min_height: Val::Px(32.0_f32),
@@ -328,6 +332,9 @@ fn on_tab_activate(
     let Ok(tab) = tabs.get(activate.entity) else {
         return;
     };
+    if tab.busy {
+        return;
+    }
     if let Ok(mut st) = strips.get_mut(tab.strip) {
         st.active = Some(tab.id);
         commands.trigger(ValueChange {
