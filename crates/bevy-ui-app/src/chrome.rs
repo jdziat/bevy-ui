@@ -14,6 +14,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::BorderRadius;
 use bevy::ui_widgets::{Activate, Button as CoreButton};
+use bevy::window::PrimaryWindow;
 use bevy_ui_core::skin::{SkinMetrics, TitlebarButtons};
 use bevy_ui_kit::a11y::ax_button;
 use bevy_ui_kit::focus::FocusRing;
@@ -51,6 +52,31 @@ pub const MAC_NATIVE_BAR_H: f32 = 28.0_f32;
 pub const MAC_NATIVE_LIGHTS_W: f32 = 78.0_f32;
 pub const EDGE: f32 = 5.0_f32;
 pub const CORNER: f32 = 12.0_f32;
+
+const MAC_LIGHT_DIAMETER: f32 = 12.0;
+const MAC_LIGHT_HIT: f32 = 24.0;
+const MAC_LIGHT_ROOM: f32 = 78.0;
+
+fn traffic_light_insets() -> (f32, f32) {
+    // AppKit-like visual insets (12 pt from the left, 7 pt from the top), with
+    // larger 24 pt hit targets centred on the discs.
+    let extra = (MAC_LIGHT_HIT - MAC_LIGHT_DIAMETER) / 2.0;
+    (12.0 - extra, 7.0 - extra)
+}
+
+fn controls_slot_node(style: TitlebarButtons) -> Node {
+    let (left, top) = traffic_light_insets();
+    let on_left = style == TitlebarButtons::TrafficLights;
+    Node {
+        position_type: PositionType::Absolute,
+        left: if on_left { Val::Px(left) } else { Val::Auto },
+        right: if on_left { Val::Auto } else { Val::Px(8.0) },
+        top: Val::Px(if on_left { top } else { 0.0 }),
+        bottom: if on_left { Val::Auto } else { Val::Px(0.0) },
+        align_items: AlignItems::Center,
+        ..default()
+    }
+}
 
 /// One window control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -100,7 +126,7 @@ pub fn controls_room(m: &SkinMetrics, text_scale: f32) -> (f32, f32) {
         1.0_f32
     };
     match m.titlebar_button_style {
-        TitlebarButtons::TrafficLights => (87.0_f32 * k, 0.0_f32),
+        TitlebarButtons::TrafficLights => (MAC_LIGHT_ROOM, 0.0_f32),
         TitlebarButtons::Caption => (0.0_f32, 3.0_f32 * m.titlebar_button_size * k),
         TitlebarButtons::Round | TitlebarButtons::Breeze => (0.0_f32, 108.0_f32 * k),
     }
@@ -205,8 +231,8 @@ pub fn spawn_controls(parent: &mut ChildSpawnerCommands, style: TitlebarButtons,
                     row.spawn((
                         ChromeControlButton(control),
                         Node {
-                            width: Val::Px(20.0_f32),
-                            height: Val::Px(24.0_f32),
+                            width: Val::Px(MAC_LIGHT_HIT),
+                            height: Val::Px(MAC_LIGHT_HIT),
                             justify_content: JustifyContent::Center,
                             align_items: AlignItems::Center,
                             ..default()
@@ -219,8 +245,8 @@ pub fn spawn_controls(parent: &mut ChildSpawnerCommands, style: TitlebarButtons,
                         children![(
                             TrafficLightDisc(control),
                             Node {
-                                width: Val::Px(12.0_f32),
-                                height: Val::Px(12.0_f32),
+                                width: Val::Px(MAC_LIGHT_DIAMETER),
+                                height: Val::Px(MAC_LIGHT_DIAMETER),
                                 justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
                                 border: UiRect::all(Val::Px(0.5_f32)),
@@ -371,16 +397,22 @@ fn populate_custom_titlebar(
 ) {
     let lights_left = style == TitlebarButtons::TrafficLights;
     if lights_left {
-        spawn_controls(bar, style, maximised);
-        bar.spawn((
-            Text::new(title.to_string()),
-            TextFont::default(),
-            TextColor::WHITE,
-            TextRole::semibold(),
-        ));
+        bar.spawn(controls_slot_node(style))
+            .with_children(|slot| spawn_controls(slot, style, maximised));
         bar.spawn(Node {
-            width: Val::Px(72.0_f32),
+            width: Val::Percent(100.0),
+            padding: UiRect::axes(Val::Px(MAC_LIGHT_ROOM), Val::Px(0.0)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
             ..default()
+        })
+        .with_children(|center| {
+            center.spawn((
+                Text::new(title.to_string()),
+                TextFont::default(),
+                TextColor::WHITE,
+                TextRole::semibold(),
+            ));
         });
     } else {
         bar.spawn((
@@ -415,26 +447,13 @@ pub fn spawn_toolbar(
     let tb_entity = tb.reserve(left, right).spawn_in(parent);
     if mode == ChromeMode::Unified {
         let style = metrics.titlebar_button_style;
-        let on_left = style == TitlebarButtons::TrafficLights;
         parent.commands().entity(tb_entity).with_children(|bar| {
             bar.spawn((
                 UnifiedControlsSlot {
                     toolbar: tb_entity,
                     built_style: style,
                 },
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: Val::Px(0.0_f32),
-                    bottom: Val::Px(0.0_f32),
-                    left: if on_left {
-                        Val::Px(12.0_f32)
-                    } else {
-                        Val::Auto
-                    },
-                    right: if on_left { Val::Auto } else { Val::Px(8.0_f32) },
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
+                controls_slot_node(style),
             ))
             .with_children(|slot| {
                 spawn_controls(slot, style, maximised);
@@ -558,7 +577,6 @@ fn sync_chrome_skin_switch(
         });
     }
 
-    let on_left = style == TitlebarButtons::TrafficLights;
     let (left_room, right_room) = controls_room(&theme.look.metrics, theme.look.text_scale);
     for (slot_e, mut slot, mut slot_node, children) in &mut slots {
         if let Ok(mut tb_node) = toolbars.get_mut(slot.toolbar) {
@@ -569,12 +587,7 @@ fn sync_chrome_skin_switch(
             continue;
         }
         slot.built_style = style;
-        slot_node.left = if on_left {
-            Val::Px(12.0_f32)
-        } else {
-            Val::Auto
-        };
-        slot_node.right = if on_left { Val::Auto } else { Val::Px(8.0_f32) };
+        *slot_node = controls_slot_node(style);
         if let Some(ch) = children {
             for c in ch.iter() {
                 commands.entity(c).despawn();
@@ -597,6 +610,8 @@ type ChromeControlHoverQuery<'a> = (
 fn sync_chrome_control_hover(
     theme: Res<UiTheme>,
     window_active: Option<Res<UiWindowActive>>,
+    primary: Query<&Window, With<PrimaryWindow>>,
+    mut last_active: Local<Option<bool>>,
     clusters: Query<Ref<Hovered>, With<TrafficLightCluster>>,
     mut q: Query<ChromeControlHoverQuery<'_>, Without<TrafficLightDisc>>,
     mut discs: Query<(&TrafficLightDisc, &mut BackgroundColor, &mut BorderColor)>,
@@ -605,8 +620,13 @@ fn sync_chrome_control_hover(
     mut icon_colors: Query<&mut TextColor>,
 ) {
     let theme_changed = theme.is_changed();
-    let active_changed = window_active.as_ref().is_some_and(|w| w.is_changed());
-    let is_active = window_active.as_ref().is_none_or(|w| w.0);
+    // winit updates this field from the key-window event. Reading the window directly
+    // avoids stale app-wide state (and focus events from secondary windows).
+    let is_active = primary.single().map_or_else(
+        |_| window_active.as_ref().is_none_or(|w| w.0),
+        |window| window.focused,
+    );
+    let active_changed = last_active.replace(is_active) != Some(is_active);
     let t = theme.tokens();
     for (sq, mut bc) in &mut max_squares {
         if theme_changed || sq.is_added() {
@@ -634,7 +654,7 @@ fn sync_chrome_control_hover(
             Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.16_f32)
         };
         for (disc, mut bg, mut border) in &mut discs {
-            bg.0 = if is_active || cluster_hovered {
+            bg.0 = if is_active {
                 match disc.0 {
                     Control::Close => Color::srgb_u8(0xff, 0x5f, 0x57),
                     Control::Minimise => Color::srgb_u8(0xfe, 0xbc, 0x2e),
@@ -645,7 +665,7 @@ fn sync_chrome_control_hover(
             };
             *border = BorderColor::all(disc_border);
         }
-        let glyph_vis = if cluster_hovered {
+        let glyph_vis = if is_active && cluster_hovered {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -705,6 +725,62 @@ fn sync_chrome_control_hover(
 mod tests {
     use super::*;
     use bevy_ui_core::skin::Skin;
+
+    #[test]
+    fn traffic_light_discs_match_the_appkit_insets_and_spacing() {
+        let (left, top) = traffic_light_insets();
+        let inset = (MAC_LIGHT_HIT - MAC_LIGHT_DIAMETER) / 2.0;
+        assert_eq!((left + inset, top + inset), (12.0, 7.0));
+        assert_eq!(MAC_LIGHT_HIT - MAC_LIGHT_DIAMETER, 12.0);
+        let (room, _) = controls_room(&bevy_ui_core::skin::Skin::MacOs.metrics(), 1.0);
+        assert!(room >= left + 3.0 * MAC_LIGHT_HIT);
+    }
+
+    #[test]
+    fn traffic_light_colours_follow_only_the_primary_windows_key_state() {
+        let mut app = App::new();
+        app.init_resource::<UiTheme>()
+            .insert_resource(UiWindowActive(false))
+            .add_systems(Update, sync_chrome_control_hover);
+        app.world_mut().resource_mut::<UiTheme>().look.metrics =
+            bevy_ui_core::skin::Skin::MacOs.metrics();
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        app.world_mut()
+            .spawn((TrafficLightCluster, Hovered::default()));
+        let lights = [Control::Close, Control::Minimise, Control::Maximise].map(|control| {
+            app.world_mut()
+                .spawn((
+                    TrafficLightDisc(control),
+                    BackgroundColor::default(),
+                    BorderColor::default(),
+                ))
+                .id()
+        });
+        app.update();
+        for (light, colour) in
+            lights
+                .into_iter()
+                .zip([[0xff, 0x5f, 0x57], [0xfe, 0xbc, 0x2e], [0x28, 0xc8, 0x40]])
+        {
+            assert_eq!(
+                app.world().get::<BackgroundColor>(light).unwrap().0,
+                rgb(colour)
+            );
+        }
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        app.update();
+        let inactive = app.world().get::<BackgroundColor>(lights[0]).unwrap().0;
+        assert_ne!(inactive, rgb([0xff, 0x5f, 0x57]));
+        for light in lights {
+            assert_eq!(
+                app.world().get::<BackgroundColor>(light).unwrap().0,
+                inactive
+            );
+        }
+    }
 
     #[test]
     fn corners_win_over_edges_and_the_middle_is_not_a_band() {
