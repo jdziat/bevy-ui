@@ -366,12 +366,74 @@ pub struct ListPlugin;
 
 impl Plugin for ListPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(on_row_activate).add_systems(
-            PostUpdate,
-            (sync_rows, sync_list_geometry)
-                .before(crate::theme::ThemeSyncSet)
-                .in_set(crate::UiStyleSet),
-        );
+        app.add_observer(on_row_activate)
+            .add_observer(on_list_key)
+            .add_systems(
+                PostUpdate,
+                (sync_rows, sync_list_geometry)
+                    .before(crate::theme::ThemeSyncSet)
+                    .in_set(crate::UiStyleSet),
+            );
+    }
+}
+
+fn on_list_key(
+    mut event: On<bevy::input_focus::FocusedInput<bevy::input::keyboard::KeyboardInput>>,
+    mut focus: ResMut<bevy::input_focus::InputFocus>,
+    mut focus_visible: ResMut<bevy::input_focus::InputFocusVisible>,
+    rows: Query<(
+        Entity,
+        &SelectableRow,
+        &ListGeometry,
+        &Node,
+        Has<bevy::ui::InteractionDisabled>,
+        Option<&InheritedVisibility>,
+    )>,
+    children: Query<&Children>,
+    mut commands: Commands,
+) {
+    if event.input.state != bevy::input::ButtonState::Pressed
+        || focus.0 != Some(event.focused_entity)
+    {
+        return;
+    }
+    let key = event.input.key_code;
+    if !matches!(
+        key,
+        KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::Home | KeyCode::End
+    ) {
+        return;
+    }
+    let Ok((_, current, ListGeometry::List, ..)) = rows.get(event.focused_entity) else {
+        return;
+    };
+    let Ok(siblings) = children.get(current.owner) else {
+        return;
+    };
+    event.propagate(false);
+    let eligible = siblings.iter().filter_map(|entity| {
+        let (entity, row, ListGeometry::List, node, false, visibility) = rows.get(entity).ok()?
+        else {
+            return None;
+        };
+        (node.display != Display::None && visibility.is_none_or(|visibility| visibility.get()))
+            .then_some((row.index, entity))
+    });
+    let target = match key {
+        KeyCode::ArrowUp => eligible
+            .filter(|(i, _)| *i < current.index)
+            .max_by_key(|(i, _)| *i),
+        KeyCode::ArrowDown => eligible
+            .filter(|(i, _)| *i > current.index)
+            .min_by_key(|(i, _)| *i),
+        KeyCode::Home => eligible.min_by_key(|(i, _)| *i),
+        KeyCode::End => eligible.max_by_key(|(i, _)| *i),
+        _ => unreachable!(),
+    };
+    if let Some((_, entity)) = target.filter(|(_, entity)| *entity != event.focused_entity) {
+        focus.set(entity);
+        focus_visible.0 = true;
+        commands.trigger(Activate { entity });
     }
 }
 

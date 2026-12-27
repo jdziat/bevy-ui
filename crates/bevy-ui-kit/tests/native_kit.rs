@@ -1682,6 +1682,67 @@ fn a_list_publishes_listbox_options_and_the_selected_one_is_marked() {
 }
 
 #[test]
+fn list_arrows_move_focus_and_update_accessible_selection() {
+    use bevy::input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    };
+    use bevy::window::{PrimaryWindow, Window};
+
+    let mut app = TestUiApp::new();
+    let window = app
+        .world_mut()
+        .spawn((Window::default(), PrimaryWindow))
+        .id();
+    let list = app.spawn_ui(|p| {
+        UiList::new(
+            "Repos",
+            ["Alpha", "Beta", "Gamma"]
+                .map(|name| (name.into(), None))
+                .to_vec(),
+            Some(0),
+        )
+        .spawn_in(p)
+    });
+    let alpha = app.find_a11y(Role::ListBoxOption, "Alpha").unwrap();
+    let beta = app.find_a11y(Role::ListBoxOption, "Beta").unwrap();
+    let gamma = app.find_a11y(Role::ListBoxOption, "Gamma").unwrap();
+    // TestUiApp does not install Bevy's visibility propagation systems.
+    for row in [alpha, beta, gamma] {
+        app.world_mut()
+            .entity_mut(row)
+            .insert(InheritedVisibility::VISIBLE);
+    }
+    app.world_mut()
+        .entity_mut(beta)
+        .insert(bevy::ui::InteractionDisabled);
+    app.focus(alpha);
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::ArrowDown,
+        logical_key: Key::ArrowDown,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window,
+    });
+    app.tick_n(2);
+    assert_eq!(app.world().resource::<InputFocus>().0, Some(gamma));
+    assert_eq!(
+        app.world().get::<UiSelectionState>(list).unwrap().selected,
+        Some(2)
+    );
+    for (row, selected) in [(alpha, false), (beta, false), (gamma, true)] {
+        assert_eq!(
+            app.world()
+                .get::<bevy::a11y::AccessibilityNode>(row)
+                .unwrap()
+                .is_selected(),
+            Some(selected)
+        );
+    }
+}
+
+#[test]
 fn menu_arrows_leave_a_disabled_focused_row_for_the_next_enabled_one() {
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};
