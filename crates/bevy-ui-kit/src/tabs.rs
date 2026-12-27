@@ -332,9 +332,6 @@ fn on_tab_activate(
     let Ok(tab) = tabs.get(activate.entity) else {
         return;
     };
-    if tab.busy {
-        return;
-    }
     if let Ok(mut st) = strips.get_mut(tab.strip) {
         st.active = Some(tab.id);
         commands.trigger(ValueChange {

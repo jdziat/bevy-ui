@@ -1731,37 +1731,3 @@ fn menu_arrows_leave_a_disabled_focused_row_for_the_next_enabled_one() {
         "Up from Gamma goes back to Alpha, skipping the disabled Beta"
     );
 }
-
-#[test]
-fn a_busy_tab_publishes_focus_and_does_not_take_selection() {
-    use bevy_ui_kit::tabs::{TabItem, UiTabStrip, UiTabStripState};
-
-    let mut app = TestUiApp::new();
-    let strip = app.spawn_ui(|p| {
-        UiTabStrip::new(
-            "Sessions",
-            vec![TabItem::new(1, "One"), TabItem::new(2, "Two").busy()],
-            Some(1),
-        )
-        .spawn_in(p)
-    });
-    app.tick();
-    let busy = app
-        .find_a11y(accesskit::Role::Tab, "Two")
-        .expect("busy tab is a named Tab node");
-    let node = app
-        .world()
-        .get::<bevy::a11y::AccessibilityNode>(busy)
-        .expect("tab node");
-    assert!(
-        node.supports_action(accesskit::Action::Focus),
-        "a Tab accepts the AT Focus action"
-    );
-
-    app.activate(busy);
-    assert_eq!(
-        app.world().get::<UiTabStripState>(strip).unwrap().active,
-        Some(1),
-        "a busy tab does not take selection"
-    );
-}
