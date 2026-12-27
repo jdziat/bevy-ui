@@ -4,9 +4,12 @@
 use accesskit::Toggled;
 use bevy::a11y::AccessibilityNode;
 use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{BorderRadius, BoxShadow, Checked, InteractionDisabled, Pressed, ShadowStyle};
+use bevy::ui::{
+    BorderRadius, BoxShadow, Checked, InteractionDisabled, Pressed, ShadowStyle, UiGlobalTransform,
+};
 use bevy::ui_widgets::{
     Activate, Button as CoreButton, Checkbox as CoreCheckbox, RadioButton as CoreRadioButton,
     RadioGroup as CoreRadioGroup, ValueChange,
@@ -17,7 +20,10 @@ use crate::a11y::{ax_button, ax_checkbox, ax_switch};
 use crate::controls::{fg_wash, windows_control_edge};
 use crate::focus::FocusRing;
 use crate::icons::{EM_SMALL, Icon, icon_node};
-use crate::motion::{Ease, UiTransition, select_duration_ms};
+use crate::motion::{
+    ActiveTransitions, Ease, MotionTickSet, UiTransition, frame_secs, select_duration_ms,
+    tick_transitions,
+};
 use crate::theme::{
     FontRole, TextRole, TextSizeRole, TokenColor, UiTheme, UiWindowActive, lerp_rgb, rgb, rim_color,
 };
@@ -409,6 +415,18 @@ impl UiSegmented {
         let group = cmd.id();
         let full = self.full_width;
         cmd.with_children(|p| {
+            p.spawn((
+                SegmentCapsule::default(),
+                Node {
+                    position_type: PositionType::Absolute,
+                    ..default()
+                },
+                BackgroundColor::default(),
+                BorderColor::default(),
+                BoxShadow::default(),
+                Visibility::Hidden,
+                Pickable::IGNORE,
+            ));
             for (index, seg) in self.segments.into_iter().enumerate() {
                 p.spawn((
                     Node {
@@ -425,6 +443,7 @@ impl UiSegmented {
                     },
                     CoreButton,
                     UiSegmentItem { group, index },
+                    ZIndex(1),
                     Hovered::default(),
                     TabIndex(0),
                     FocusRing::inset(),
@@ -456,12 +475,172 @@ impl UiSegmented {
     }
 }
 
+#[derive(Component)]
+struct SegmentCapsule {
+    from: Vec4,
+    to: Vec4,
+    progress: UiTransition,
+    selected: Option<usize>,
+}
+
+impl Default for SegmentCapsule {
+    fn default() -> Self {
+        Self {
+            from: Vec4::ZERO,
+            to: Vec4::ZERO,
+            progress: UiTransition::new(1.0, mac::SEGMENT_MS).with_ease(Ease::MacOut),
+            selected: None,
+        }
+    }
+}
+
+impl SegmentCapsule {
+    fn advance(&mut self, selected: usize, rect: Vec4, duration: f32, dt: f32, snap: bool) -> Vec4 {
+        if self.selected.is_some_and(|i| i != selected) {
+            self.from = self.from.lerp(self.to, self.progress.value());
+            self.progress = UiTransition::new(0.0, duration).with_ease(Ease::MacOut);
+            self.progress.target = 1.0;
+        } else if self.selected.is_none() {
+            self.from = rect;
+        }
+        self.selected = Some(selected);
+        self.to = rect;
+        self.progress.step(dt, snap);
+        self.from.lerp(self.to, self.progress.value())
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn tick_segment_capsules(
+    time: Option<Res<Time<Real>>>,
+    theme: Res<UiTheme>,
+    mut active: ResMut<ActiveTransitions>,
+    groups: Query<(
+        &UiSegmentedState,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &Children,
+    )>,
+    items: Query<(&UiSegmentItem, &ComputedNode, &UiGlobalTransform)>,
+    mut capsules: Query<(
+        &ChildOf,
+        &mut SegmentCapsule,
+        &mut Node,
+        &mut BackgroundColor,
+        &mut BorderColor,
+        &mut BoxShadow,
+        &mut Visibility,
+    )>,
+) {
+    let t = theme.tokens();
+    let dark = t.scheme != Scheme::Light;
+    for (parent, mut capsule, mut node, mut bg, mut border, mut shadow, mut visible) in
+        &mut capsules
+    {
+        let target = groups
+            .get(parent.parent())
+            .ok()
+            .filter(|_| t.is_macos_family())
+            .and_then(|(group, computed, global, children)| {
+                let (_, item, item_global) = children
+                    .iter()
+                    .filter_map(|id| items.get(id).ok())
+                    .find(|(item, _, _)| item.index == group.selected)?;
+                if item.size.x <= 0.0 {
+                    return None;
+                }
+                let center = global
+                    .try_inverse()?
+                    .transform_point2(item_global.translation);
+                let top_left = (center + (computed.size - item.size) * 0.5)
+                    * computed.inverse_scale_factor
+                    - Vec2::ONE; // 1px track border
+                let size = item.size * computed.inverse_scale_factor;
+                Some((group, Vec4::new(top_left.x, top_left.y, size.x, size.y)))
+            });
+        let Some((group, target)) = target else {
+            visible.set_if_neq(Visibility::Hidden);
+            capsule.selected = None;
+            continue;
+        };
+        let rect = capsule.advance(
+            group.selected,
+            target,
+            theme.knobs.select_ms,
+            frame_secs(time.as_deref()),
+            theme.reduced_motion(),
+        );
+        active.0 |= capsule.progress.is_animating();
+        if capsule.is_added() || *visible != Visibility::Inherited || theme.is_changed() {
+            visible.set_if_neq(Visibility::Inherited);
+        }
+        let accent = group.accent_active;
+        bg.set_if_neq(BackgroundColor(rgb(if accent {
+            t.accent
+        } else if dark {
+            lerp_rgb(t.card, [255, 255, 255], 0.14)
+        } else {
+            [255, 255, 255]
+        })));
+        border.set_if_neq(BorderColor::all(if accent {
+            Color::NONE
+        } else {
+            rim_color(t)
+        }));
+        if !accent && shadow.0.is_empty() || accent && !shadow.0.is_empty() || theme.is_changed() {
+            *shadow = if accent {
+                BoxShadow::default()
+            } else {
+                BoxShadow(vec![ShadowStyle {
+                    color: Color::srgba(0.0, 0.0, 0.0, if dark { 0.28 } else { 0.12 }),
+                    x_offset: Val::Px(0.0),
+                    y_offset: Val::Px(1.0),
+                    spread_radius: Val::Px(0.0),
+                    blur_radius: Val::Px(3.0),
+                }])
+            };
+        }
+        let (left, top, width, height) = (
+            Val::Px(rect.x),
+            Val::Px(rect.y),
+            Val::Px(rect.z),
+            Val::Px(rect.w),
+        );
+        let edge = UiRect::all(Val::Px(if accent { 0.0 } else { 1.0 }));
+        let radius = BorderRadius::all(Val::Px(if t.glass_material { 999.0 } else { 5.0 }));
+        if (
+            node.left,
+            node.top,
+            node.width,
+            node.height,
+            node.border,
+            node.border_radius,
+        ) != (left, top, width, height, edge, radius)
+        {
+            (
+                node.left,
+                node.top,
+                node.width,
+                node.height,
+                node.border,
+                node.border_radius,
+            ) = (left, top, width, height, edge, radius);
+        }
+    }
+}
+
 /// Plugin maintaining switch, checkbox, radio, and segmented control visuals and interactions.
 pub struct TogglePlugin;
 
 impl Plugin for TogglePlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_segment_activate)
+            .add_systems(
+                Update,
+                tick_segment_capsules
+                    .after(tick_transitions)
+                    .in_set(MotionTickSet),
+            )
             .add_systems(
                 Update,
                 arm_switch_transitions.before(crate::motion::MotionTickSet),
@@ -878,6 +1057,7 @@ fn sync_segmented_styles(
     added_pressed: Query<(), Added<Pressed>>,
     mut removed_pressed: RemovedComponents<Pressed>,
     mut groups: Query<SegmentedGroupQuery<'_>, Without<UiSegmentItem>>,
+    capsules: Query<(&ChildOf, &Visibility), With<SegmentCapsule>>,
     mut items: Query<SegmentItemQuery<'_>, Without<UiSegmentedState>>,
     mut roles: Query<&mut TextRole>,
 ) {
@@ -963,6 +1143,10 @@ fn sync_segmented_styles(
     };
     let seg_rad = BorderRadius::all(Val::Px(seg_r));
 
+    let has_capsule: bevy::ecs::entity::EntityHashSet = capsules
+        .iter()
+        .filter_map(|(parent, visible)| (*visible != Visibility::Hidden).then_some(parent.parent()))
+        .collect();
     for (item, hovered, pressed, children, mut bg, mut border, mut node, mut shadow, mut ax) in
         &mut items
     {
@@ -970,7 +1154,8 @@ fn sync_segmented_styles(
             continue;
         };
         let group_changed = group.is_changed();
-        if !theme_changed
+        if !t.is_macos_family()
+            && !theme_changed
             && !group_changed
             && !item.is_changed()
             && !hovered.is_changed()
@@ -991,7 +1176,7 @@ fn sync_segmented_styles(
         }
 
         let use_accent = active && group.accent_active && t.is_macos_family();
-        if active {
+        if active && !has_capsule.contains(&item.group) {
             if use_accent {
                 bg.0 = rgb(t.accent);
                 *border = BorderColor::all(Color::NONE);
