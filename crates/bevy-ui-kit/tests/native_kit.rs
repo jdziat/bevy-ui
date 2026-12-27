@@ -2080,6 +2080,87 @@ fn stale_active_tab_still_leaves_a_tab_stop() {
 }
 
 #[test]
+fn popover_close_restores_focus_to_its_opener() {
+    let mut app = TestUiApp::with_primary_window();
+    let page_button = app.spawn_ui(|p| UiButton::secondary("Page action").spawn_in(p));
+    app.tick_n(2);
+    app.focus(page_button);
+
+    let popover = {
+        let mut cmds = app.world_mut().commands();
+        UiPopover::at(100.0_f32, 100.0_f32)
+            .title("Inspector")
+            .spawn_overlay(&mut cmds, |b| {
+                UiButton::secondary("Inside").spawn_in(b);
+            })
+    };
+    app.world_mut().flush();
+    app.tick_n(3);
+    assert_ne!(
+        app.world().resource::<InputFocus>().0,
+        Some(page_button),
+        "opening the popover moves focus into it"
+    );
+
+    app.world_mut().entity_mut(popover).despawn();
+    app.tick_n(3);
+    assert_eq!(
+        app.world().resource::<InputFocus>().0,
+        Some(page_button),
+        "closing the popover restores focus to the control that opened it"
+    );
+}
+
+#[test]
+fn closed_sheet_is_not_tabbable() {
+    // Reduced motion closes the sheet at once, so the test does not wait on wall-clock animation.
+    let mut app = TestUiApp::new();
+    let reduced = UiTheme::from_look(
+        Look::resolve(
+            &LookSettings {
+                skin: SkinChoice::Fixed(Skin::MacOs),
+                theme: ThemeChoice::Fixed(Theme::Dark),
+                reduced_motion: Some(true),
+                ..default()
+            },
+            &SystemPrefs::default(),
+            &ThemeSet::default(),
+            Skin::MacOs,
+        ),
+        LookKnobs::default(),
+    );
+    app.set_theme(reduced);
+
+    let closed = Arc::new(AtomicBool::new(false));
+    let cl = closed.clone();
+    let sheet = {
+        let mut cmds = app.world_mut().commands();
+        let e = UiSheet::new("Appearance").spawn_overlay(&mut cmds, None, |b| {
+            UiButton::secondary("Inside").spawn_in(b);
+        });
+        app.world_mut().flush();
+        e
+    };
+    app.world_mut()
+        .entity_mut(sheet)
+        .observe(move |_: On<SheetClosed>| {
+            cl.store(true, Ordering::SeqCst);
+        });
+    app.tick_n(2);
+
+    app.world_mut().trigger(FocusTrapEscape { entity: sheet });
+    app.tick_n(3);
+    assert!(closed.load(Ordering::SeqCst), "the sheet closes on escape");
+
+    assert!(
+        app.world()
+            .get::<bevy::input_focus::tab_navigation::TabGroup>(sheet)
+            .is_none(),
+        "a closed sheet keeps no tab group, so Tab cannot reach its hidden controls"
+    );
+}
+
+#[test]
 fn tree_arrows_move_focus_between_rows() {
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};

@@ -137,14 +137,18 @@ pub struct FocusPlugin;
 /// A modal Tab group is skipped by Tab when focus sits outside it, so without this Tab cannot reach
 /// the overlay at all.
 fn focus_new_modal_overlay(
-    added: Query<Entity, Added<FocusTrap>>,
+    mut added: Query<(Entity, &mut FocusTrap), Added<FocusTrap>>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     focusable: Query<(), With<TabIndex>>,
     mut focus: ResMut<InputFocus>,
     mut focus_visible: ResMut<InputFocusVisible>,
 ) {
-    for overlay in &added {
+    for (overlay, mut trap) in &mut added {
+        // Remember the focus the overlay opened from, so closing it puts focus back there.
+        if trap.restore_to.is_none() {
+            trap.restore_to = focus.0;
+        }
         // An overlay that already placed focus on one of its own controls (a search field, say) keeps it.
         if let Some(current) = focus.0
             && is_within(current, overlay, &parents)
@@ -195,7 +199,7 @@ fn first_focusable_descendant(
 /// without one a `TabGroup`, so Tab and Shift-Tab reach the controls under it in any app.
 fn group_top_level_ui_roots(
     mut commands: Commands,
-    roots: Query<Entity, (With<Node>, Without<ChildOf>, Without<TabGroup>)>,
+    roots: Query<Entity, (Added<Node>, Without<ChildOf>, Without<TabGroup>)>,
 ) {
     for root in &roots {
         commands.entity(root).insert(TabGroup::new(0));
