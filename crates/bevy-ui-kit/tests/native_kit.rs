@@ -1854,6 +1854,42 @@ fn enter_on_a_focused_menu_row_is_dispatched_to_the_row_and_chooses_it() {
 }
 
 #[test]
+fn tab_strip_has_one_tab_stop_at_the_selected_tab() {
+    use bevy::input_focus::tab_navigation::TabIndex;
+
+    let mut app = TestUiApp::with_primary_window();
+    app.spawn_ui(|p| {
+        UiTabStrip::new(
+            "Tabs",
+            vec![
+                TabItem::new(1, "One"),
+                TabItem::new(2, "Two"),
+                TabItem::new(3, "Three"),
+            ],
+            Some(2),
+        )
+        .spawn_in(p);
+    });
+    app.tick_n(3);
+
+    let stop = |app: &mut TestUiApp, label: &str| {
+        let e = app
+            .a11y_nodes()
+            .into_iter()
+            .find(|(_, role, l)| *role == Role::Tab && l == label)
+            .map(|(e, _, _)| e)
+            .unwrap_or_else(|| panic!("tab \"{label}\" not found"));
+        app.world().get::<TabIndex>(e).is_some()
+    };
+    assert!(!stop(&mut app, "One"), "an inactive tab is not a Tab stop");
+    assert!(stop(&mut app, "Two"), "the selected tab is the Tab stop");
+    assert!(
+        !stop(&mut app, "Three"),
+        "an inactive tab is not a Tab stop"
+    );
+}
+
+#[test]
 fn tab_and_shift_tab_move_focus_between_controls_in_a_plain_root() {
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};

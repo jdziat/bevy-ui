@@ -191,7 +191,6 @@ impl UiTabStrip {
                         },
                         CoreButton,
                         Hovered::default(),
-                        TabIndex(0),
                         FocusRing::inset(),
                         bevy::a11y::AccessibilityNode::from(ax),
                         BackgroundColor::default(),
@@ -314,6 +313,7 @@ impl Plugin for TabsPlugin {
             .add_observer(on_tab_close_activate)
             .add_observer(on_tab_add_activate)
             .add_systems(Update, handle_tab_arrows)
+            .add_systems(PostUpdate, sync_tab_stops)
             .add_systems(
                 PostUpdate,
                 sync_tabs
@@ -421,6 +421,33 @@ type TabButtonMut<'a> = (
 );
 
 #[allow(clippy::type_complexity)]
+/// Roving tab stop: only the active tab takes Tab focus, and the arrow keys move among the rest.
+/// A strip with no active tab gives its first tab the stop, so the strip stays reachable.
+fn sync_tab_stops(
+    mut commands: Commands,
+    strips: Query<&UiTabStripState>,
+    buttons: Query<(Entity, &TabButton, Has<TabIndex>)>,
+) {
+    for (entity, btn, has_stop) in &buttons {
+        let Ok(strip) = strips.get(btn.strip) else {
+            continue;
+        };
+        let is_stop = match strip.active {
+            Some(active) => active == btn.id,
+            None => btn.index == 0,
+        };
+        match (is_stop, has_stop) {
+            (true, false) => {
+                commands.entity(entity).insert(TabIndex(0));
+            }
+            (false, true) => {
+                commands.entity(entity).remove::<TabIndex>();
+            }
+            _ => {}
+        }
+    }
+}
+
 fn sync_tabs(
     theme: Res<UiTheme>,
     strips: Query<Ref<UiTabStripState>>,
