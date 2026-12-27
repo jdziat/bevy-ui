@@ -1731,3 +1731,53 @@ fn menu_arrows_leave_a_disabled_focused_row_for_the_next_enabled_one() {
         "Up from Gamma goes back to Alpha, skipping the disabled Beta"
     );
 }
+
+#[test]
+fn enter_on_a_focused_menu_row_is_dispatched_to_the_row_and_chooses_it() {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    use bevy::window::{PrimaryWindow, Window};
+
+    let mut app = TestUiApp::new();
+    // Real input dispatch targets the primary window; the harness has none unless one is spawned.
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    let chosen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let menu_e = {
+        let mut cmds = app.world_mut().commands();
+        UiMenu::new(
+            "Actions",
+            Vec2::new(40.0, 40.0),
+            vec![
+                MenuItem::action("open", "Open"),
+                MenuItem::action("close", "Close"),
+            ],
+        )
+        .spawn_overlay(&mut cmds, None)
+    };
+    app.world_mut().flush();
+    let sink = chosen.clone();
+    app.world_mut()
+        .entity_mut(menu_e)
+        .observe(move |ev: On<MenuChosen>| {
+            sink.lock().unwrap().push(ev.id.clone());
+        });
+    app.tick_n(2);
+
+    let close = app.find_a11y(Role::Button, "Close").expect("Close row");
+    app.focus(close);
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Enter,
+        logical_key: Key::Enter,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.tick_n(3);
+
+    assert_eq!(
+        chosen.lock().unwrap().as_slice(),
+        ["close".to_string()],
+        "Enter on the focused row chooses that row's id exactly once"
+    );
+}
