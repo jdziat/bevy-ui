@@ -25,6 +25,17 @@ pub fn ax_button(label: impl Into<String>) -> AccessibilityNode {
     AccessibilityNode::from(node)
 }
 
+/// Build a selectable row of a list box: a named `ListBoxOption` with Click and Focus, whose `selected` flag the
+/// owning widget keeps current.
+pub fn ax_option(label: impl Into<String>, selected: bool) -> AccessibilityNode {
+    let mut node = AxNode::new(Role::ListBoxOption);
+    node.set_label(label.into());
+    node.set_selected(selected);
+    node.add_action(Action::Click);
+    node.add_action(Action::Focus);
+    AccessibilityNode::from(node)
+}
+
 /// Build an interactive toggle/switch [`AccessibilityNode`].
 pub fn ax_switch(label: impl Into<String>, checked: bool) -> AccessibilityNode {
     let mut node = AxNode::new(Role::Switch);

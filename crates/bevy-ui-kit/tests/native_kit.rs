@@ -491,7 +491,7 @@ fn overlays_palette_menu_dialog_sheet_toast_tabs_list_tree_table_and_markdown() 
     );
 
     // Select second list item
-    let row2 = app.find_a11y(Role::Button, "Second").unwrap();
+    let row2 = app.find_a11y(Role::ListBoxOption, "Second").unwrap();
     app.activate(row2);
     assert_eq!(
         app.world()
@@ -1631,5 +1631,42 @@ fn menu_arrow_keys_move_between_enabled_rows_and_skip_disabled_ones() {
         focused(&app),
         Some(gamma),
         "End jumps to the last enabled row"
+    );
+}
+
+#[test]
+fn a_list_publishes_listbox_options_and_the_selected_one_is_marked() {
+    use bevy_ui_kit::list::UiList;
+
+    let mut app = TestUiApp::new();
+    app.spawn_ui(|p| {
+        UiList::new(
+            "Repos",
+            vec![
+                ("Alpha".to_string(), None),
+                ("Beta".to_string(), None),
+                ("Gamma".to_string(), None),
+            ],
+            Some(1),
+        )
+        .spawn_in(p);
+    });
+    app.tick_n(2);
+
+    let mut q = app.world_mut().query::<&bevy::a11y::AccessibilityNode>();
+    let mut options: Vec<(String, Option<bool>)> = q
+        .iter(app.world())
+        .filter(|n| n.role() == Role::ListBoxOption)
+        .map(|n| (n.label().unwrap_or("").to_string(), n.is_selected()))
+        .collect();
+    options.sort();
+    assert_eq!(
+        options,
+        vec![
+            ("Alpha".to_string(), Some(false)),
+            ("Beta".to_string(), Some(true)),
+            ("Gamma".to_string(), Some(false)),
+        ],
+        "each row is a named ListBoxOption and only the selected row says so"
     );
 }

@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use bevy::ui::BorderRadius;
 use bevy::ui_widgets::{Activate, Button as CoreButton, ValueChange};
 
-use crate::a11y::{ax_button, ax_node};
+use crate::a11y::{ax_button, ax_node, ax_option};
 use crate::focus::FocusRing;
 use crate::icons::{EM_SMALL, Icon, icon_node};
 use crate::theme::{
@@ -77,7 +77,7 @@ impl UiList {
                     Hovered::default(),
                     TabIndex(0),
                     FocusRing::inset(),
-                    ax_button(&title),
+                    ax_option(&title, false),
                     BackgroundColor::default(),
                 ))
                 .with_children(|r| {
@@ -378,13 +378,21 @@ fn on_row_activate(
 fn sync_rows(
     theme: Res<UiTheme>,
     owners: Query<&UiSelectionState>,
-    mut rows: Query<(&SelectableRow, &Hovered, &mut BackgroundColor)>,
+    mut rows: Query<(
+        &SelectableRow,
+        &Hovered,
+        &mut BackgroundColor,
+        &mut bevy::a11y::AccessibilityNode,
+    )>,
 ) {
     let t = theme.tokens();
-    for (row, hovered, mut bg) in &mut rows {
+    for (row, hovered, mut bg, mut ax) in &mut rows {
         let selected = owners
             .get(row.owner)
             .is_ok_and(|s| s.selected == Some(row.index));
+        if ax.is_selected() != Some(selected) {
+            ax.set_selected(selected);
+        }
         bg.0 = if selected {
             rgb(t.selection)
         } else if hovered.get() {
