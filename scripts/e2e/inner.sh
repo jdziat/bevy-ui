@@ -160,14 +160,14 @@ before=$(region_rgb "$OUT/shell-0.png" 6x20+300+110)   # the first card's header
 python3 -I "$ROOT/scripts/e2e/click.py" 900,111 >/dev/null; sleep 1; shot "$OUT/shell-1.png"
 after=$(region_rgb "$OUT/shell-1.png" 6x20+300+110)
 [ "$before" != "$after" ]; check "macOS shell: clicking a card header moves the selection (first card unmarks)" $?
-# Sidebar: clicking another worktree row moves the selection (the row it leaves loses its tint, the one it enters gains it).
+# Sidebar: clicking another worktree row moves the selection. The row it leaves loses the accent tint (it keeps the faint row fill); the one it enters gains the accent blue.
 # Rows (screen y): main 213, fix/cache-expiry 253 (selected at start), feature/retry-downloader 292.
 leave=$(region_rgb "$OUT/shell-1.png" 4x10+26+210)
 python3 -I "$ROOT/scripts/e2e/click.py" 140,254 >/dev/null; sleep 1; shot "$OUT/shell-2.png"
 leave_after=$(region_rgb "$OUT/shell-2.png" 4x10+26+210)
 enter_after=$(region_rgb "$OUT/shell-2.png" 4x10+26+250)
 plain=$(region_rgb "$OUT/shell-2.png" 4x10+26+400)    # bare panel, between the repo and agent lists
-[ "$leave" != "$plain" ] && [ "$leave_after" = "$plain" ] && [ "$enter_after" != "$plain" ]; check "macOS shell: clicking a worktree row moves the selection (left row $leave -> $leave_after, plain $plain, entered $enter_after)" $?
+set -- $leave_after; la_r=$1; set -- $enter_after; en_b=$3; [ "$leave" != "$leave_after" ] && [ "$la_r" -lt 80 ] && [ "$en_b" -gt 150 ]; check "macOS shell: clicking a worktree row moves the selection (left row $leave -> $leave_after, entered $enter_after)" $?
 # The view switcher: the selected segment is the accent; clicking another moves it.
 seg_before=$(region_rgb "$OUT/shell-2.png" 6x6+57+68)
 python3 -I "$ROOT/scripts/e2e/click.py" 59,68 >/dev/null; sleep 1; shot "$OUT/shell-3.png"
