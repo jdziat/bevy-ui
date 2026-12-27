@@ -2386,6 +2386,31 @@ fn dialog_buttons_are_accessible_descendants_of_the_dialog() {
 }
 
 #[test]
+fn table_cells_after_the_first_column_are_readable() {
+    let mut app = TestUiApp::new();
+    app.spawn_ui(|p| {
+        UiTable::new(
+            "Models",
+            vec![
+                TableColumn::new("Name", 2.0_f32),
+                TableColumn::new("Quant", 1.0_f32),
+            ],
+            vec![vec!["Llama 3".into(), "Q4_K_M".into()]],
+            Some(0),
+        )
+        .spawn_in(p);
+    });
+    app.tick_n(3);
+
+    // The second column's value is not the row's name, so it must be readable on its own.
+    let readable = app
+        .a11y_nodes()
+        .into_iter()
+        .any(|(_, _, label)| label == "Q4_K_M");
+    assert!(readable, "the second column's value is an accessible node");
+}
+
+#[test]
 fn tree_arrows_move_focus_between_rows() {
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};

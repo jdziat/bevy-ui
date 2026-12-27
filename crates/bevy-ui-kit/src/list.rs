@@ -338,6 +338,7 @@ impl UiTable {
                 .with_children(|row| {
                     for (ci, c) in cols.iter().enumerate() {
                         let text = cells.get(ci).cloned().unwrap_or_default();
+                        let label = text.clone();
                         row.spawn((
                             Node {
                                 flex_grow: c.grow,
@@ -349,6 +350,8 @@ impl UiTable {
                                 TextFont::default(),
                                 TextColor::WHITE,
                                 TextRole::body(),
+                                // A label node named by the cell text, so VoiceOver reads every cell, not only the row's name.
+                                ax_node(accesskit::Role::Label, label),
                             )],
                         ));
                     }
