@@ -1183,9 +1183,21 @@ fn sync_select_visuals(
     } else {
         focus.get().filter(|e| rows.contains(*e)).or(hovered_row)
     };
+    // The stock AppKit popup highlight is distinct from the control accent. Darken
+    // the sampled sRGB blues enough to retain 4.5:1 contrast with white row text.
+    // Leave system accents, user themes, and glass/high-contrast looks alone.
+    let popup_highlight = if t.macos_flat && theme.look.user.is_none() && t.on_accent == [255; 3] {
+        match (t.scheme, t.accent) {
+            (Scheme::Dark, [10, 111, 224]) => [58, 115, 214],
+            (Scheme::Light, [0, 102, 214]) => [50, 118, 204],
+            _ => t.accent,
+        }
+    } else {
+        t.accent
+    };
     for (entity, hovered, mut bg) in &mut rows {
         let fill = if mac && highlighted == Some(entity) {
-            rgb(t.accent)
+            rgb(popup_highlight)
         } else if !mac && hovered.get() {
             rgb(t.hover)
         } else {

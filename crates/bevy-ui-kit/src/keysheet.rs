@@ -3,6 +3,7 @@
 //! Displays grouped shortcuts with styled OS keycap pills (`Kbd`), live filtering via
 //! [`UiTextField::search`], and click-outside or Escape dismissal.
 
+use bevy::a11y::AccessibilityNode;
 use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::picking::events::{Click, Pointer};
@@ -201,12 +202,16 @@ impl UiKeySheet {
 
                     // Scrollable shortcut groups
                     UiScrollArea::vertical().spawn_in(panel, |body| {
-                        body.spawn(Node {
-                            width: Val::Percent(100.0_f32),
-                            flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(14.0_f32),
-                            ..default()
-                        })
+                        body.spawn((
+                            Node {
+                                width: Val::Percent(100.0_f32),
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(14.0_f32),
+                                ..default()
+                            },
+                            // Preserve the AccessKit parent chain from each row to the dialog.
+                            ax_node(accesskit::Role::GenericContainer, ""),
+                        ))
                         .with_children(|list| {
                             for g in groups {
                                 let group_haystacks: Vec<String> = g
@@ -231,6 +236,7 @@ impl UiKeySheet {
                                         sheet: sheet_id,
                                         group_haystacks,
                                     },
+                                    ax_node(accesskit::Role::GenericContainer, ""),
                                 ))
                                 .with_children(|gbox| {
                                     gbox.spawn((
@@ -263,6 +269,7 @@ impl UiKeySheet {
                                                 sheet: sheet_id,
                                                 haystack,
                                             },
+                                            ax_shortcut_row(&entry),
                                         ))
                                         .with_children(
                                             |row| {
@@ -362,33 +369,97 @@ fn on_keysheet_escape(
     }
 }
 
+fn ax_shortcut_row(entry: &KeyEntry) -> AccessibilityNode {
+    let keys = spoken_keys(&entry.keys);
+    let mut text = entry.label.clone();
+    if !keys.is_empty() {
+        text.push_str(", ");
+        text.push_str(&keys);
+    }
+    if !entry.description.is_empty() {
+        text.push_str(". ");
+        text.push_str(&entry.description);
+    }
+    // AccessKit expects the content of static text in `value` (AXValue on macOS).
+    let mut ax = accesskit::Node::new(accesskit::Role::Label);
+    ax.set_value(text);
+    ax.into()
+}
+
+fn spoken_keys(keys: &str) -> String {
+    let mut keys = keys.trim();
+    let mut names = Vec::new();
+    // macOS writes modifier glyphs without separators.
+    while let Some(glyph) = keys.chars().next() {
+        let name = match glyph {
+            '⌃' => "Control",
+            '⌥' => "Option",
+            '⇧' => "Shift",
+            '⌘' => "Command",
+            _ => break,
+        };
+        names.push(name);
+        keys = &keys[glyph.len_utf8()..];
+    }
+    for part in keys.split('+').map(str::trim).filter(|s| !s.is_empty()) {
+        names.push(match part {
+            "Ctrl" => "Control",
+            "Cmd" => "Command",
+            "Esc" | "⎋" => "Escape",
+            "↩" | "↵" => "Return",
+            "⌫" => "Backspace",
+            "⌦" => "Delete",
+            "⇥" => "Tab",
+            "↑" => "Up Arrow",
+            "↓" => "Down Arrow",
+            "←" => "Left Arrow",
+            "→" => "Right Arrow",
+            "?" => "Question Mark",
+            "/" => "Slash",
+            "-" => "Minus",
+            "=" => "Equals",
+            _ => part,
+        });
+    }
+    if keys.ends_with('+') {
+        names.push("Plus");
+    }
+    names.join(" plus ")
+}
+
 fn on_keysheet_search(
     change: On<ValueChange<String>>,
     fields: Query<&KeySheetSearchField>,
-    mut rows: Query<(&KeySheetRow, &mut Node), Without<KeySheetGroupBox>>,
-    mut groups: Query<(&KeySheetGroupBox, &mut Node), Without<KeySheetRow>>,
+    mut rows: Query<(&KeySheetRow, &mut Node, &mut AccessibilityNode), Without<KeySheetGroupBox>>,
+    mut groups: Query<(&KeySheetGroupBox, &mut Node, &mut AccessibilityNode), Without<KeySheetRow>>,
 ) {
     let Ok(field) = fields.get(change.source) else {
         return;
     };
     let needle = change.value.trim().to_lowercase();
-    for (row, mut node) in &mut rows {
+    for (row, mut node, mut ax) in &mut rows {
         if row.sheet != field.0 {
             continue;
         }
         let matches = needle.is_empty() || row.haystack.contains(&needle);
-        node.display = if matches {
-            Display::Flex
-        } else {
-            Display::None
-        };
+        set_filter_visibility(&mut node, &mut ax, matches);
     }
-    for (g, mut node) in &mut groups {
+    for (g, mut node, mut ax) in &mut groups {
         if g.sheet != field.0 {
             continue;
         }
         let any = needle.is_empty() || g.group_haystacks.iter().any(|h| h.contains(&needle));
-        node.display = if any { Display::Flex } else { Display::None };
+        set_filter_visibility(&mut node, &mut ax, any);
+    }
+}
+
+fn set_filter_visibility(node: &mut Node, ax: &mut AccessibilityNode, visible: bool) {
+    if visible {
+        node.display = Display::Flex;
+        ax.clear_hidden();
+    } else {
+        node.display = Display::None;
+        ax.set_hidden();
     }
 }
 

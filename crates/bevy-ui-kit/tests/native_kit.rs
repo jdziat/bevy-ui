@@ -2394,7 +2394,7 @@ fn select_popup_takes_focus_and_arrows_move_between_options() {
 
     let mut app = TestUiApp::with_primary_window();
     app.set_theme(theme_for(Skin::MacOs, Theme::Dark));
-    let accent = rgb(app.world().resource::<UiTheme>().tokens().accent);
+    let accent = rgb([58, 115, 214]);
     let select_e =
         app.spawn_ui(|p| UiSelect::new("Theme", ["Dark", "Light", "System"], 1).spawn_in(p));
     app.tick_n(2);
@@ -3967,6 +3967,39 @@ fn macos_select_flattens_line_breaks_without_changing_option_labels() {
         app.world().get::<Text>(title).unwrap().0,
         "First Second Third"
     );
+}
+
+#[test]
+fn macos_select_highlight_uses_readable_appkit_blue_and_respects_custom_accents() {
+    for (theme, accent, expected) in [
+        (Theme::Dark, None, [58, 115, 214]),
+        (Theme::Light, None, [50, 118, 204]),
+        (Theme::Dark, Some([120, 35, 150]), [120, 35, 150]),
+    ] {
+        let look = Look::resolve(
+            &LookSettings {
+                skin: SkinChoice::Fixed(Skin::MacOs),
+                theme: ThemeChoice::Fixed(theme),
+                accent,
+                ..default()
+            },
+            &SystemPrefs::default(),
+            &ThemeSet::default(),
+            Skin::MacOs,
+        );
+        assert!(bevy_ui_core::tokens::contrast(expected, look.tokens.on_accent) >= 4.5);
+        let mut app = TestUiApp::with_primary_window();
+        app.set_theme(UiTheme::from_look(look, LookKnobs::default()));
+        let trigger = app.spawn_ui(|p| UiSelect::new("Theme", ["Dark", "Light"], 0).spawn_in(p));
+        app.activate(trigger);
+        let row = app.find_a11y(Role::ListBoxOption, "Dark").unwrap();
+        app.focus(row);
+        app.tick();
+        assert_eq!(
+            app.world().get::<BackgroundColor>(row).unwrap().0,
+            bevy_ui_kit::theme::rgb(expected),
+        );
+    }
 }
 
 #[test]
