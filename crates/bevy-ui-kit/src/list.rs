@@ -160,6 +160,15 @@ impl UiTree {
         cmd.with_children(|p| {
             for (index, item) in self.nodes.into_iter().enumerate() {
                 let indent = 8.0_f32 + item.depth as f32 * 16.0_f32;
+                let mut ax = accesskit::Node::new(accesskit::Role::TreeItem);
+                ax.set_label(item.label.clone());
+                ax.set_level(item.depth.saturating_add(1));
+                ax.set_selected(self.selected == Some(index));
+                if item.has_children {
+                    ax.set_expanded(item.expanded);
+                }
+                ax.add_action(accesskit::Action::Click);
+                ax.add_action(accesskit::Action::Focus);
                 p.spawn((
                     SelectableRow { owner, index },
                     ListGeometry::Tree { indent },
@@ -181,7 +190,7 @@ impl UiTree {
                     CoreButton,
                     Hovered::default(),
                     FocusRing::inset(),
-                    ax_button(&item.label),
+                    bevy::a11y::AccessibilityNode::from(ax),
                     BackgroundColor::default(),
                 ))
                 .with_children(|r| {

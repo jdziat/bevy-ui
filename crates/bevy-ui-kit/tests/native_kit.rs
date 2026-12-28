@@ -2563,14 +2563,43 @@ fn tree_arrows_move_focus_between_rows() {
     // The harness does not propagate visibility, so mark the rows visible as the list test does.
     for label in ["src", "lib.rs", "main.rs"] {
         let e = app
-            .find_a11y(Role::Button, label)
+            .find_a11y(Role::TreeItem, label)
             .unwrap_or_else(|| panic!("row \"{label}\" not found"));
         app.world_mut()
             .entity_mut(e)
             .insert(bevy::camera::visibility::InheritedVisibility::VISIBLE);
     }
 
-    let src = app.find_a11y(Role::Button, "src").expect("src row");
+    let src = app.find_a11y(Role::TreeItem, "src").expect("src row");
+    assert_eq!(
+        app.world()
+            .get::<bevy::a11y::AccessibilityNode>(src)
+            .unwrap()
+            .is_expanded(),
+        Some(true)
+    );
+    assert_eq!(
+        app.world()
+            .get::<bevy::a11y::AccessibilityNode>(src)
+            .unwrap()
+            .level(),
+        Some(1)
+    );
+    let lib = app.find_a11y(Role::TreeItem, "lib.rs").expect("lib.rs row");
+    assert_eq!(
+        app.world()
+            .get::<bevy::a11y::AccessibilityNode>(lib)
+            .unwrap()
+            .is_expanded(),
+        None
+    );
+    assert_eq!(
+        app.world()
+            .get::<bevy::a11y::AccessibilityNode>(lib)
+            .unwrap()
+            .level(),
+        Some(2)
+    );
     app.focus(src);
     app.world_mut().write_message(KeyboardInput {
         key_code: KeyCode::ArrowDown,
@@ -2582,7 +2611,6 @@ fn tree_arrows_move_focus_between_rows() {
     });
     app.tick_n(3);
 
-    let lib = app.find_a11y(Role::Button, "lib.rs").expect("lib.rs row");
     assert_eq!(
         app.world().resource::<InputFocus>().0,
         Some(lib),
