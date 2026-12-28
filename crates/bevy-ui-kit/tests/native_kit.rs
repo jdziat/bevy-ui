@@ -3222,6 +3222,89 @@ fn long_macos_select_caps_to_available_space_and_scrolls() {
 }
 
 #[test]
+fn macos_select_popup_uses_trigger_camera_viewport() {
+    use bevy::camera::Viewport;
+    use bevy::ui::{ComputedUiRenderTargetInfo, ComputedUiTargetCamera, UiTargetCamera};
+
+    let mut app = TestUiApp::with_primary_window();
+    app.set_theme(theme_for(Skin::MacOs, Theme::Dark));
+    app.app.add_plugins((
+        bevy::app::HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(PreUpdate),
+        bevy::app::HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(PreUpdate),
+    ));
+    app.app
+        .add_systems(First, bevy::ui::update::propagate_ui_target_cameras);
+    let camera = app
+        .world_mut()
+        .spawn(Camera {
+            viewport: Some(Viewport {
+                physical_position: UVec2::new(20, 40),
+                physical_size: UVec2::new(240, 160),
+                ..default()
+            }),
+            ..default()
+        })
+        .id();
+    let trigger = app.spawn_ui(|p| {
+        UiSelect::new("Choices", (0..20).map(|i| format!("Option {i}")), 0).spawn_in(p)
+    });
+    let root = app.world().get::<ChildOf>(trigger).unwrap().parent();
+    app.world_mut()
+        .entity_mut(root)
+        .insert(UiTargetCamera(camera));
+    app.tick_n(2);
+    app.activate(trigger);
+    let option = app.find_a11y(Role::ListBoxOption, "Option 0").unwrap();
+    let panel = app.world().get::<ChildOf>(option).unwrap().parent();
+    let portal = app.world().get::<ChildOf>(panel).unwrap().parent();
+    assert_eq!(
+        app.world().get::<Node>(panel).unwrap().max_height,
+        Val::Px(144.0)
+    );
+    assert_eq!(
+        app.world().get::<UiTargetCamera>(portal).unwrap().entity(),
+        camera
+    );
+
+    app.world_mut()
+        .get_mut::<Camera>(camera)
+        .unwrap()
+        .viewport
+        .as_mut()
+        .unwrap()
+        .physical_size
+        .y = 120;
+    app.tick();
+    assert_eq!(
+        app.world().get::<Node>(panel).unwrap().max_height,
+        Val::Px(104.0)
+    );
+}
+
+#[test]
+fn macos_select_flattens_line_breaks_without_changing_option_labels() {
+    let mut app = TestUiApp::with_primary_window();
+    app.set_theme(theme_for(Skin::MacOs, Theme::Dark));
+    let trigger = app.spawn_ui(|p| {
+        UiSelect::new("Choices", ["First\r\nSecond\nThird", "Fourth"], 0).spawn_in(p)
+    });
+    let title = app.world().get::<Children>(trigger).unwrap()[0];
+    assert_eq!(
+        app.world().get::<Text>(title).unwrap().0,
+        "First Second Third"
+    );
+    app.activate(trigger);
+    let option = app
+        .find_a11y(Role::ListBoxOption, "First\r\nSecond\nThird")
+        .unwrap();
+    let title = app.world().get::<Children>(option).unwrap()[1];
+    assert_eq!(
+        app.world().get::<Text>(title).unwrap().0,
+        "First Second Third"
+    );
+}
+
+#[test]
 fn macos_select_popup_aligns_selected_row_and_clamps_to_viewport() {
     use bevy::ui::{BoxShadow, UiGlobalTransform};
     use bevy::window::{PrimaryWindow, WindowResolution};

@@ -9,7 +9,8 @@ use bevy::picking::events::{Click, Pointer};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::{
-    BorderRadius, BoxShadow, GlobalZIndex, InteractionDisabled, ShadowStyle, UiGlobalTransform,
+    BorderRadius, BoxShadow, ComputedUiRenderTargetInfo, ComputedUiTargetCamera, GlobalZIndex,
+    InteractionDisabled, ShadowStyle, UiGlobalTransform, UiTargetCamera,
 };
 use bevy::ui_widgets::{Activate, Button as CoreButton, ValueChange};
 use bevy::window::PrimaryWindow;
@@ -266,6 +267,7 @@ fn on_select_activate(
         Option<&ComputedNode>,
     )>,
     popups: Query<(Entity, &SelectPopup)>,
+    targets: Query<(&ComputedUiTargetCamera, &ComputedUiRenderTargetInfo)>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<UiScale>>,
     theme: Res<UiTheme>,
@@ -313,9 +315,10 @@ fn on_select_activate(
     let opening_row_center = MAC_MENU_INSET + (opening_index as f32 + 0.5) * row_height;
     let menu_height = options.len() as f32 * row_height + 2.0 * MAC_MENU_INSET;
     let mut initial_scroll = 0.0;
-    let popup_width = if let (true, Ok(win)) = (mac, windows.single()) {
-        let scale = ui_scale.as_deref().map_or(1.0, |s| s.0.max(0.1));
-        anchor.width().min((win.width() / scale - 16.0).max(1.0))
+    let target = targets.get(select).ok();
+    let viewport = select_viewport(target.map(|(_, info)| info), &windows, ui_scale.as_deref());
+    let popup_width = if let (true, Some(viewport)) = (mac, viewport) {
+        anchor.width().min((viewport.x - 2.0 * POPUP_EDGE).max(1.0))
     } else {
         anchor.width()
     };
@@ -333,18 +336,14 @@ fn on_select_activate(
             (16.0_f32, 16.0_f32, 52.0_f32, 220.0_f32)
         };
 
-    let initial_max_height = windows.single().ok().map_or(Val::Auto, |window| {
-        let scale = ui_scale.as_deref().map_or(1.0, |scale| scale.0.max(0.1));
-        Val::Px(popup_height_limit(window.height() / scale))
-    });
+    let initial_max_height = viewport.map_or(Val::Auto, |size| Val::Px(popup_height_limit(size.y)));
     let (initial_left, initial_top) = if let Some(anchor) = mac_anchor {
-        if let Ok(win) = windows.single() {
-            let scale = ui_scale.as_deref().map_or(1.0, |s| s.0.max(0.1));
-            let height = menu_height.min(popup_height_limit(win.height() / scale));
+        if let Some(viewport) = viewport {
+            let height = menu_height.min(popup_height_limit(viewport.y));
             let pos = place_mac_select(
                 anchor,
                 Vec2::new(popup_width, height),
-                Vec2::new(win.width(), win.height()) / scale,
+                viewport,
                 opening_row_center,
             );
             initial_scroll = (pos.y + opening_row_center - anchor.center().y)
@@ -356,13 +355,7 @@ fn on_select_activate(
                 anchor.center().y - opening_row_center,
             )
         }
-    } else if let Ok(win) = windows.single() {
-        let scale = ui_scale
-            .as_deref()
-            .map(|s| s.0.max(0.1_f32))
-            .unwrap_or(1.0_f32);
-        let vw = win.width() / scale;
-        let vh = win.height() / scale;
+    } else if let Some(Vec2 { x: vw, y: vh }) = viewport {
         let est_h = (options.len() as f32 * 28.0_f32 + 12.0_f32).min(vh - 16.0_f32);
         let left = anchor_left.clamp(8.0_f32, (vw - min_width - 8.0_f32).max(8.0_f32));
         let top = if anchor_bottom + est_h <= vh - 8.0_f32 {
@@ -390,6 +383,9 @@ fn on_select_activate(
         FocusTrap::modal(Some(select)),
         TabGroup::modal(),
     ));
+    if let Some(camera) = target.and_then(|(camera, _)| camera.get()) {
+        overlay.insert(UiTargetCamera(camera));
+    }
     let popup_id = overlay.id();
     overlay.with_children(|layer| {
         layer.spawn((
@@ -508,7 +504,11 @@ fn on_select_activate(
                                 row: row_id,
                                 is_check: false,
                             },
-                            Text::new(label),
+                            Text::new(if mac {
+                                mac_select_title(&label).into_owned()
+                            } else {
+                                label
+                            }),
                             TextFont::default(),
                             TextColor::WHITE,
                             TextRole {
@@ -557,6 +557,29 @@ fn mac_select_row_height(text_scale: f32) -> f32 {
         .max(MAC_MENU_ROW_HEIGHT)
 }
 
+fn mac_select_title(label: &str) -> std::borrow::Cow<'_, str> {
+    const LINE_BREAKS: [char; 8] = [
+        '\r', '\n', '\u{000b}', '\u{000c}', '\u{0085}', '\u{2028}', '\u{2029}', '\u{001c}',
+    ];
+    if label.contains(LINE_BREAKS) {
+        label.replace("\r\n", " ").replace(LINE_BREAKS, " ").into()
+    } else {
+        label.into()
+    }
+}
+
+fn select_viewport(
+    target: Option<&ComputedUiRenderTargetInfo>,
+    windows: &Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Option<&UiScale>,
+) -> Option<Vec2> {
+    if let Some(target) = target.filter(|info| info.physical_size().min_element() > 0) {
+        return Some(target.logical_size());
+    }
+    let window = windows.single().ok()?;
+    Some(Vec2::new(window.width(), window.height()) / ui_scale.map_or(1.0, |s| s.0.max(0.1)))
+}
+
 fn popup_height_limit(viewport_height: f32) -> f32 {
     (viewport_height - 2.0 * POPUP_EDGE).max(1.0)
 }
@@ -577,19 +600,27 @@ fn place_mac_select(anchor: Rect, size: Vec2, viewport: Vec2, row_center: f32) -
 fn clamp_select_popups(
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<UiScale>>,
-    triggers: Query<(&ComputedNode, &UiGlobalTransform), With<UiSelectState>>,
+    triggers: Query<
+        (
+            &ComputedNode,
+            &UiGlobalTransform,
+            &ComputedUiRenderTargetInfo,
+        ),
+        With<UiSelectState>,
+    >,
     mut redraw: MessageWriter<bevy::window::RequestRedraw>,
     mut panels: Query<(&SelectPopupPanel, Ref<ComputedNode>, &mut Node)>,
 ) {
-    let Ok(win) = windows.single() else { return };
-    let scale = ui_scale
-        .as_deref()
-        .map(|s| s.0.max(0.1_f32))
-        .unwrap_or(1.0_f32);
-    let vw = win.width() / scale;
-    let vh = win.height() / scale;
     for (p, computed, mut node) in &mut panels {
-        let live_anchor = triggers.get(p.select).ok().and_then(|(node, transform)| {
+        let trigger = triggers.get(p.select).ok();
+        let Some(Vec2 { x: vw, y: vh }) = select_viewport(
+            trigger.map(|(_, _, info)| info),
+            &windows,
+            ui_scale.as_deref(),
+        ) else {
+            continue;
+        };
+        let live_anchor = trigger.and_then(|(node, transform, _)| {
             (node.size.x > 0.0 && node.size.y > 0.0).then(|| {
                 let inv = node.inverse_scale_factor();
                 Rect::from_center_size(transform.translation * inv, node.size() * inv)
@@ -1117,11 +1148,17 @@ fn sync_select_visuals(
     }
     for (lbl, mut text) in &mut labels {
         if let Ok((st, ..)) = selects.get(lbl.0)
-            && st.is_changed()
-            && let Some(val) = st.options.get(st.selected)
-            && text.0 != *val
+            && (st.is_changed() || theme_changed)
         {
-            text.0 = val.clone();
+            let val = st.options.get(st.selected).map_or("", String::as_str);
+            let title = if mac {
+                mac_select_title(val)
+            } else {
+                val.into()
+            };
+            if text.0 != title {
+                text.0 = title.into_owned();
+            }
         }
     }
     let hovered_row = rows
