@@ -538,20 +538,31 @@ fn sync_list_geometry(
             ListGeometry::TableHeader => (30.0, mac::TABLE_HEADER, 10.0, 6.0),
             ListGeometry::TableRow => (30.0, mac::TABLE_ROW, 10.0, 5.0),
         };
-        node.min_height = Val::Px(if macos {
+        let min_height = Val::Px(if macos {
             native_height
         } else {
             portable_height
         });
+        if node.min_height != min_height {
+            node.min_height = min_height;
+        }
         let mut portable_padding = UiRect::axes(Val::Px(portable_x), Val::Px(portable_y));
         let mut native_padding = UiRect::axes(Val::Px(mac::STEP), Val::Px(mac::ROW_PAD_Y));
         match *kind {
             ListGeometry::Tree { indent } => {
                 portable_padding.left = Val::Px(indent);
                 native_padding.left = Val::Px(indent);
-                node.column_gap = Val::Px(if macos { mac::TIGHT } else { 6.0 });
+                let gap = Val::Px(if macos { mac::TIGHT } else { 6.0 });
+                if node.column_gap != gap {
+                    node.column_gap = gap;
+                }
             }
-            ListGeometry::List => node.row_gap = Val::Px(if macos { mac::TIGHT } else { 2.0 }),
+            ListGeometry::List => {
+                let gap = Val::Px(if macos { mac::TIGHT } else { 2.0 });
+                if node.row_gap != gap {
+                    node.row_gap = gap;
+                }
+            }
             _ => {}
         }
         // Rows spawn with portable defaults. Only replace padding that still
@@ -563,8 +574,10 @@ fn sync_list_geometry(
             } else {
                 portable_padding
             };
-            node.padding = next;
-            themed_padding.0 = Some(next);
+            if next != previous {
+                node.padding = next;
+                themed_padding.0 = Some(next);
+            }
         }
     }
 }

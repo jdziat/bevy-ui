@@ -2546,6 +2546,25 @@ fn custom_row_padding_survives_a_theme_change() {
 }
 
 #[test]
+fn switching_appearance_in_the_same_skin_does_not_dirty_row_layout() {
+    let mut app = TestUiApp::new();
+    app.set_theme(theme_for(Skin::MacOs, Theme::Light));
+    let list = app.spawn_ui(|p| UiList::new("Items", vec![("Row".into(), None)], None).spawn_in(p));
+    app.tick_n(2);
+    let row = app.world().get::<Children>(list).unwrap()[0];
+    let changed = |app: &TestUiApp| {
+        app.world()
+            .entity(row)
+            .get_ref::<Node>()
+            .unwrap()
+            .last_changed()
+    };
+    let before = changed(&app);
+    app.set_theme(theme_for(Skin::MacOs, Theme::Dark));
+    assert_eq!(changed(&app), before);
+}
+
+#[test]
 fn list_has_one_tab_stop_at_the_selected_row() {
     use bevy::input_focus::tab_navigation::TabIndex;
 
