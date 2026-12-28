@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use bevy::ui::{BorderRadius, InteractionDisabled};
 use bevy::ui_widgets::{Activate, Button as CoreButton};
 
-use crate::a11y::{ax_button, ax_node};
+use crate::a11y::{ax_button, ax_modal, ax_node};
 use crate::divider::UiDivider;
 use crate::focus::{FocusRing, FocusTrap, FocusTrapEscape};
 use crate::icons::{EM_SMALL, Icon, icon_node};
@@ -131,7 +131,7 @@ impl UiMenu {
             FocusTrap::modal(previous_focus),
             // A modal Tab group: Tab and Shift-Tab stay among the menu's rows, never the page behind it.
             TabGroup::modal(),
-            ax_node(accesskit::Role::Menu, &self.label),
+            ax_modal(accesskit::Role::Menu, &self.label),
             crate::motion::OverlayMotion::new(crate::motion::OverlayKind::Anchored),
             bevy::ui::UiTransform::IDENTITY,
             surface_node(

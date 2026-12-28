@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use bevy::ui::BorderRadius;
 use bevy::ui_widgets::{Activate, Button as CoreButton, ValueChange};
 
-use crate::a11y::{ax_button, ax_node};
+use crate::a11y::{ax_button, ax_modal, ax_node};
 use crate::divider::UiDivider;
 use crate::field::{TextFieldSubmit, UiTextField};
 use crate::focus::{FocusTrap, FocusTrapEscape};
@@ -144,7 +144,7 @@ impl UiPalette {
             BackgroundColor(Color::srgba(0.0_f32, 0.0_f32, 0.0_f32, 0.42_f32)),
             FocusTrap::modal(prev),
             TabGroup::modal(),
-            ax_node(accesskit::Role::Dialog, "Command Palette"),
+            ax_modal(accesskit::Role::Dialog, "Command Palette"),
         ));
         let palette = root_cmd.id();
         let initial_query = self.initial_query.clone();

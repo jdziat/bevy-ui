@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use bevy::ui::GlobalZIndex;
 use bevy::window::PrimaryWindow;
 
-use crate::a11y::ax_node;
+use crate::a11y::{ax_modal, ax_node};
 use crate::focus::{FocusTrap, FocusTrapEscape};
 use crate::theme::{SurfaceKind, TextRole, surface_node};
 
@@ -123,7 +123,7 @@ impl UiPopover {
             PopoverRoot,
             FocusTrap::modal(None),
             TabGroup::modal(),
-            ax_node(
+            ax_modal(
                 accesskit::Role::Dialog,
                 self.title.as_deref().unwrap_or("Popover"),
             ),

@@ -8,7 +8,7 @@ use crate::motion::{MotionTickSet, OverlayKind, OverlayMotion, OverlayPanel};
 use crate::theme::UiTheme;
 use bevy::ui_widgets::Activate;
 
-use crate::a11y::ax_node;
+use crate::a11y::{ax_modal, ax_node};
 use crate::button::{Kind, UiButton};
 use crate::divider::UiDivider;
 use crate::focus::{FocusTrap, FocusTrapEscape};
@@ -70,7 +70,7 @@ impl UiSheet {
             OverlayMotion::new(OverlayKind::Sheet),
             FocusTrap::modal(previous_focus),
             TabGroup::modal(),
-            ax_node(accesskit::Role::Dialog, &self.title),
+            ax_modal(accesskit::Role::Dialog, &self.title),
         ));
         let sheet = root_cmd.id();
         let title = self.title;

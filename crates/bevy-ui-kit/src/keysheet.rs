@@ -11,7 +11,7 @@ use bevy::ui::{BorderRadius, GlobalZIndex};
 use bevy::ui_widgets::{Activate, ValueChange};
 use bevy_ui_core::keys::{KeyEntry, sheet_groups};
 
-use crate::a11y::ax_node;
+use crate::a11y::{ax_modal, ax_node};
 use crate::button::{Kind, UiButton};
 use crate::controls::{fg_wash, windows_control_edge};
 use crate::field::UiTextField;
@@ -121,7 +121,7 @@ impl UiKeySheet {
             KeySheetRoot,
             FocusTrap::modal(previous_focus),
             TabGroup::modal(),
-            ax_node(accesskit::Role::Dialog, &self.title),
+            ax_modal(accesskit::Role::Dialog, &self.title),
         ));
         let sheet_id = root_cmd.id();
         let title = self.title;

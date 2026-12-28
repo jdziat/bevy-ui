@@ -16,6 +16,14 @@ pub fn ax_node(role: Role, label: impl Into<String>) -> AccessibilityNode {
     AccessibilityNode::from(node)
 }
 
+/// Build an [`AccessibilityNode`] for an overlay root that blocks the content behind it, so
+/// screen readers keep their virtual cursor inside the overlay.
+pub fn ax_modal(role: Role, label: impl Into<String>) -> AccessibilityNode {
+    let mut node = ax_node(role, label);
+    node.set_modal();
+    node
+}
+
 /// Build an interactive button [`AccessibilityNode`] supporting `Action::Click` and `Action::Focus`.
 pub fn ax_button(label: impl Into<String>) -> AccessibilityNode {
     let mut node = AxNode::new(Role::Button);

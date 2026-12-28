@@ -1987,6 +1987,27 @@ fn tab_and_table_cells_are_parented_to_accessible_containers() {
 }
 
 #[test]
+fn overlay_roots_are_marked_modal_for_assistive_technology() {
+    let mut app = TestUiApp::with_primary_window();
+    let sheet =
+        UiSheet::new("Appearance").spawn_overlay(&mut app.world_mut().commands(), None, |_| {});
+    let popover =
+        UiPopover::at(100.0_f32, 100.0_f32).spawn_overlay(&mut app.world_mut().commands(), |_| {});
+    app.world_mut().flush();
+    app.tick_n(2);
+    for root in [sheet, popover] {
+        assert_eq!(
+            app.world()
+                .get::<bevy::a11y::AccessibilityNode>(root)
+                .unwrap()
+                .is_modal(),
+            true,
+            "an overlay root is modal, so content behind it is excluded"
+        );
+    }
+}
+
+#[test]
 fn escape_dismisses_a_popover_opened_from_a_sheet_before_the_sheet() {
     use bevy::input::{
         ButtonState,

@@ -8,7 +8,7 @@ use crate::motion::{MotionTickSet, OverlayKind, OverlayMotion, OverlayPanel};
 use crate::theme::UiTheme;
 use bevy::ui_widgets::Activate;
 
-use crate::a11y::ax_node;
+use crate::a11y::{ax_modal, ax_node};
 use crate::button::{Kind, UiButton};
 use crate::focus::{FocusTrap, FocusTrapEscape, InitialFocus};
 use crate::theme::{SurfaceKind, TextRole, surface_node};
@@ -93,7 +93,7 @@ impl UiDialog {
             FocusTrap::modal(previous_focus),
             // A modal Tab group: Tab and Shift-Tab cycle inside the dialog and never reach the page behind it.
             TabGroup::modal(),
-            ax_node(accesskit::Role::Dialog, &self.title),
+            ax_modal(accesskit::Role::Dialog, &self.title),
         ));
         let dialog = root_cmd.id();
         let confirm_kind = match self.tone {
