@@ -20,6 +20,7 @@ use crate::controls::{self, Size, fg_wash, windows_control_edge};
 use crate::focus::{FocusRing, FocusTrap, FocusTrapEscape};
 use crate::icons::{EM_SMALL, Icon, icon_node};
 use crate::popover::{MAC_MENU_INSET, MAC_MENU_ROW_HEIGHT, place_mac_select, style_mac_menu_panel};
+use crate::scroll::UiScrollContainer;
 use crate::theme::{
     FontRole, SurfaceKind, TextRole, TextSizeRole, TokenColor, UiTheme, UiWindowActive, lerp_rgb,
     rgb, surface_node,
@@ -183,7 +184,8 @@ pub struct SelectPlugin;
 
 impl Plugin for SelectPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(on_select_activate)
+        app.add_message::<bevy::window::RequestRedraw>()
+            .add_observer(on_select_activate)
             .add_observer(on_select_option_activate)
             .add_observer(on_select_backdrop_click)
             .add_observer(on_select_escape)
@@ -191,9 +193,15 @@ impl Plugin for SelectPlugin {
             .add_systems(PostUpdate, focus_opened_select_popup)
             .add_systems(
                 PostUpdate,
+                reveal_focused_select_option
+                    .after(focus_opened_select_popup)
+                    .after(bevy::ui::UiSystems::Layout),
+            )
+            .add_systems(
+                PostUpdate,
                 (
                     sync_select_visuals.before(crate::theme::ThemeSyncSet),
-                    clamp_select_popups,
+                    clamp_select_popups.after(bevy::ui::UiSystems::Layout),
                     sync_select_popup_accessibility
                         .before(bevy::a11y::AccessibilitySystems::Update),
                 )
@@ -313,13 +321,20 @@ fn on_select_activate(
             (16.0_f32, 16.0_f32, 52.0_f32, 220.0_f32)
         };
 
+    let initial_max_height = windows.single().ok().map_or(Val::Auto, |window| {
+        let scale = ui_scale.as_deref().map_or(1.0, |scale| scale.0.max(0.1));
+        Val::Px(popup_height_limit(mac_anchor, window.height() / scale))
+    });
     let (initial_left, initial_top) = if let Some(anchor) = mac_anchor {
         if let Ok(win) = windows.single() {
             let scale = ui_scale.as_deref().map_or(1.0, |s| s.0.max(0.1));
             let height = options.len() as f32 * MAC_MENU_ROW_HEIGHT + 2.0 * MAC_MENU_INSET;
             let pos = place_mac_select(
                 anchor,
-                Vec2::new(popup_width, height),
+                Vec2::new(
+                    popup_width,
+                    height.min(popup_height_limit(Some(anchor), win.height() / scale)),
+                ),
                 Vec2::new(win.width(), win.height()) / scale,
             );
             (pos.x, pos.y)
@@ -383,6 +398,8 @@ fn on_select_activate(
             top: Val::Px(initial_top),
             left: Val::Px(initial_left),
             min_width: Val::Px(min_width),
+            max_height: initial_max_height,
+            overflow: Overflow::scroll_y(),
             flex_direction: FlexDirection::Column,
             padding: UiRect::all(Val::Px(4.0)),
             row_gap: Val::Px(2.0),
@@ -406,6 +423,11 @@ fn on_select_activate(
                 },
                 surface_node(SurfaceKind::Popover, panel),
                 ax_node(accesskit::Role::ListBox, label),
+                ScrollPosition::default(),
+                UiScrollContainer {
+                    line_height: if mac { MAC_MENU_ROW_HEIGHT } else { 28.0 },
+                    ..default()
+                },
             ))
             .with_children(|menu| {
                 for (index, label) in options.into_iter().enumerate() {
@@ -414,6 +436,7 @@ fn on_select_activate(
                         Node {
                             width: Val::Percent(100.0_f32),
                             min_height: Val::Px(if mac { MAC_MENU_ROW_HEIGHT } else { 26.0 }),
+                            flex_shrink: 0.0,
                             padding: if mac {
                                 UiRect::horizontal(Val::Px(4.0))
                             } else {
@@ -496,9 +519,24 @@ fn on_select_activate(
     });
 }
 
+fn popup_height_limit(anchor: Option<Rect>, viewport_height: f32) -> f32 {
+    let full_height = (viewport_height - 16.0).max(1.0);
+    if let Some(anchor) = anchor {
+        // Match the edge and trigger gap used by place_mac_select. If neither
+        // side fits a row, allow overlap rather than showing an empty strip.
+        let available = (anchor.min.y - 10.0).max(viewport_height - anchor.max.y - 10.0);
+        if available >= MAC_MENU_ROW_HEIGHT + 2.0 * MAC_MENU_INSET {
+            return available.min(full_height);
+        }
+    }
+    full_height
+}
+
 fn clamp_select_popups(
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<UiScale>>,
+    triggers: Query<(&ComputedNode, &UiGlobalTransform), With<UiSelectState>>,
+    mut redraw: MessageWriter<bevy::window::RequestRedraw>,
     mut panels: Query<(&SelectPopupPanel, Ref<ComputedNode>, &mut Node)>,
 ) {
     let Ok(win) = windows.single() else { return };
@@ -509,9 +547,20 @@ fn clamp_select_popups(
     let vw = win.width() / scale;
     let vh = win.height() / scale;
     for (p, computed, mut node) in &mut panels {
-        if let Some(anchor) = p.mac_anchor {
+        let live_anchor = triggers.get(p.select).ok().and_then(|(node, transform)| {
+            (node.size.x > 0.0 && node.size.y > 0.0).then(|| {
+                let inv = node.inverse_scale_factor();
+                Rect::from_center_size(transform.translation * inv, node.size() * inv)
+            })
+        });
+        let mac_anchor = p.mac_anchor.map(|fallback| live_anchor.unwrap_or(fallback));
+        let cap = popup_height_limit(mac_anchor, vh);
+        if node.max_height != Val::Px(cap) {
+            node.max_height = Val::Px(cap);
+        }
+        if let Some(anchor) = mac_anchor {
             let width = anchor.width().min((vw - 16.0).max(1.0));
-            let height = computed.size().y * computed.inverse_scale_factor();
+            let height = (computed.size().y * computed.inverse_scale_factor()).min(cap);
             // Wait for layout rather than replacing the opening estimate with zero height.
             if height > 0.0 {
                 let pos = place_mac_select(anchor, Vec2::new(width, height), Vec2::new(vw, vh));
@@ -523,27 +572,40 @@ fn clamp_select_popups(
                     node.width = Val::Px(width);
                 }
             }
-            continue;
-        }
-        if !computed.is_changed() {
+            if node.is_changed() {
+                redraw.write(bevy::window::RequestRedraw);
+            }
             continue;
         }
         let inv = computed.inverse_scale_factor();
-        let pw = (computed.size().x * inv).max(p.min_width);
-        let ph = computed.size().y * inv;
-        let left = p
-            .anchor_left
-            .clamp(8.0_f32, (vw - pw - 8.0_f32).max(8.0_f32));
-        let top = if p.anchor_bottom + ph <= vh - 8.0_f32 {
-            p.anchor_bottom
+        if computed.size.y <= 0.0 {
+            continue;
+        }
+        let (left, top, min_width) =
+            live_anchor.map_or((p.anchor_left, p.anchor_top, p.min_width), |rect| {
+                (
+                    rect.min.x.max(8.0),
+                    rect.min.y.max(8.0),
+                    rect.width().max(160.0),
+                )
+            });
+        let anchor_bottom = live_anchor.map_or(p.anchor_bottom, |rect| rect.max.y + 4.0);
+        let pw = (computed.size().x * inv).max(min_width);
+        let ph = (computed.size().y * inv).min(cap);
+        let left = left.clamp(8.0_f32, (vw - pw - 8.0_f32).max(8.0_f32));
+        let top = if anchor_bottom + ph <= vh - 8.0_f32 {
+            anchor_bottom
         } else {
-            (p.anchor_top - ph - 4.0_f32).clamp(8.0_f32, (vh - ph - 8.0_f32).max(8.0_f32))
+            (top - ph - 4.0_f32).clamp(8.0_f32, (vh - ph - 8.0_f32).max(8.0_f32))
         };
         if node.left != Val::Px(left) {
             node.left = Val::Px(left);
         }
         if node.top != Val::Px(top) {
             node.top = Val::Px(top);
+        }
+        if node.is_changed() {
+            redraw.write(bevy::window::RequestRedraw);
         }
     }
 }
@@ -580,6 +642,56 @@ fn focus_opened_select_popup(
             .unwrap_or(first);
         focus.set(chosen);
         focus_visible.0 = true;
+    }
+}
+
+// Reveal a newly focused row once, after layout provides its position. Do not
+// continually re-center it: the pointer must still be able to scroll elsewhere.
+fn reveal_focused_select_option(
+    focus: Res<InputFocus>,
+    mut last_panel_size: Local<Option<(Entity, Vec2, f32)>>,
+    mut pending: Local<bool>,
+    mut redraw: MessageWriter<bevy::window::RequestRedraw>,
+    options: Query<(&ChildOf, &ComputedNode, &UiGlobalTransform), With<SelectOptionRow>>,
+    mut panels: Query<
+        (&ComputedNode, &UiGlobalTransform, &mut ScrollPosition),
+        With<SelectPopupPanel>,
+    >,
+) {
+    let Some((parent, row, row_transform)) =
+        focus.get().and_then(|entity| options.get(entity).ok())
+    else {
+        *last_panel_size = None;
+        *pending = false;
+        return;
+    };
+    let Ok((panel, panel_transform, mut scroll)) = panels.get_mut(parent.parent()) else {
+        return;
+    };
+    let size = (parent.parent(), panel.size, panel.inverse_scale_factor);
+    *pending |= focus.is_changed() || *last_panel_size != Some(size);
+    *last_panel_size = Some(size);
+    if !*pending || panel.size.y <= 0.0 || row.size.y <= 0.0 {
+        return;
+    }
+    *pending = false;
+    let top = panel_transform.translation.y - panel.size.y * 0.5 + panel.border.min_inset.y;
+    let bottom = panel_transform.translation.y + panel.size.y * 0.5 - panel.border.max_inset.y;
+    let row_top = row_transform.translation.y - row.size.y * 0.5;
+    let row_bottom = row_transform.translation.y + row.size.y * 0.5;
+    let delta = if row_top < top {
+        row_top - top
+    } else {
+        (row_bottom - bottom).max(0.0)
+    };
+    if delta != 0.0 {
+        let max = (panel.content_size.y - panel.size.y).max(0.0);
+        let desired =
+            (panel.scroll_position.y + delta).clamp(0.0, max) * panel.inverse_scale_factor;
+        if scroll.y != desired {
+            scroll.y = desired;
+            redraw.write(bevy::window::RequestRedraw);
+        }
     }
 }
 
@@ -635,11 +747,9 @@ fn on_select_option_key(
         _ => pos,
     };
     event.propagate(false);
-    let target = rows[next].1;
-    if target != event.focused_entity {
-        focus.set(target);
-        focus_visible.0 = true;
-    }
+    // Re-request visibility even at an endpoint: wheel scrolling may have hidden it.
+    focus.set(rows[next].1);
+    focus_visible.0 = true;
 }
 
 fn on_select_option_activate(

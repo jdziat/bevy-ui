@@ -3094,6 +3094,104 @@ fn macos_menu_rows_are_24_high_with_a_14_point_label_inset_and_a_4_point_panel_i
 }
 
 #[test]
+fn long_macos_select_caps_to_available_space_and_scrolls() {
+    use bevy::input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    };
+    use bevy::ui::UiGlobalTransform;
+    use bevy::window::{PrimaryWindow, WindowResolution};
+    let mut app = TestUiApp::with_primary_window();
+    app.set_theme(theme_for(Skin::MacOs, Theme::Dark));
+    let world = app.world_mut();
+    let window = world
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(world)
+        .unwrap();
+    world.get_mut::<Window>(window).unwrap().resolution = WindowResolution::new(600, 160);
+    let trigger = app.spawn_ui(|p| {
+        UiSelect::new("Choices", (0..20).map(|i| format!("Option {i}")), 0).spawn_in(p)
+    });
+    app.world_mut().entity_mut(trigger).insert((
+        ComputedNode {
+            size: Vec2::new(104.0, 24.0),
+            inverse_scale_factor: 1.0,
+            ..default()
+        },
+        UiGlobalTransform::from_xy(92.0, 122.0),
+    ));
+    app.activate(trigger);
+    let first = app.find_a11y(Role::ListBoxOption, "Option 0").unwrap();
+    let panel = app.world().get::<ChildOf>(first).unwrap().parent();
+    let node = app.world().get::<Node>(panel).unwrap();
+    assert_eq!(node.max_height, Val::Px(100.0));
+    assert_eq!(node.top, Val::Px(8.0));
+    assert_eq!(node.overflow, Overflow::scroll_y());
+    assert!(app.world().get::<ScrollPosition>(panel).is_some());
+    assert!(
+        app.world()
+            .get::<bevy_ui_kit::scroll::UiScrollContainer>(panel)
+            .is_some()
+    );
+    let last = app.find_a11y(Role::ListBoxOption, "Option 19").unwrap();
+    app.world_mut().entity_mut(panel).insert((
+        ComputedNode {
+            size: Vec2::new(104.0, 100.0),
+            content_size: Vec2::new(104.0, 488.0),
+            inverse_scale_factor: 1.0,
+            ..default()
+        },
+        UiGlobalTransform::from_xy(92.0, 58.0),
+    ));
+    app.world_mut().entity_mut(last).insert((
+        ComputedNode {
+            size: Vec2::new(96.0, 24.0),
+            ..default()
+        },
+        UiGlobalTransform::from_xy(92.0, 480.0),
+    ));
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::End,
+        logical_key: Key::End,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window,
+    });
+    app.tick_n(2);
+    assert_eq!(app.world().resource::<InputFocus>().0, Some(last));
+    assert_eq!(app.world().get::<ScrollPosition>(panel).unwrap().y, 384.0);
+    app.world_mut().get_mut::<ScrollPosition>(panel).unwrap().y = 20.0;
+    app.tick_n(2);
+    assert_eq!(app.world().get::<ScrollPosition>(panel).unwrap().y, 20.0);
+
+    // The focused row is still offscreen after manual scrolling. End reveals it again.
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::End,
+        logical_key: Key::End,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: true,
+        window,
+    });
+    app.tick();
+    assert_eq!(app.world().get::<ScrollPosition>(panel).unwrap().y, 384.0);
+
+    // Simulate a bottom-aligned trigger moving as the window shrinks.
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .resolution = WindowResolution::new(600, 64);
+    app.world_mut()
+        .entity_mut(trigger)
+        .insert(UiGlobalTransform::from_xy(92.0, 32.0));
+    app.tick();
+    let node = app.world().get::<Node>(panel).unwrap();
+    assert_eq!(node.max_height, Val::Px(48.0));
+    assert_eq!(node.top, Val::Px(8.0));
+}
+
+#[test]
 fn macos_select_popup_matches_trigger_and_flips_above_without_covering_it() {
     use bevy::ui::{BoxShadow, UiGlobalTransform};
     use bevy::window::{PrimaryWindow, WindowResolution};
