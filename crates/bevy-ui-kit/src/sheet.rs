@@ -90,16 +90,24 @@ impl UiSheet {
                         ..default()
                     },
                 ))
-                .insert((OverlayPanel(sheet), UiTransform::IDENTITY))
+                .insert((
+                    OverlayPanel(sheet),
+                    UiTransform::IDENTITY,
+                    crate::a11y::ax_node(accesskit::Role::GenericContainer, ""),
+                ))
                 .with_children(|panel| {
                     panel
-                        .spawn(Node {
-                            width: Val::Percent(100.0_f32),
-                            flex_direction: FlexDirection::Row,
-                            justify_content: JustifyContent::SpaceBetween,
-                            align_items: AlignItems::Center,
-                            ..default()
-                        })
+                        .spawn((
+                            Node {
+                                width: Val::Percent(100.0_f32),
+                                flex_direction: FlexDirection::Row,
+                                justify_content: JustifyContent::SpaceBetween,
+                                align_items: AlignItems::Center,
+                                ..default()
+                            },
+                            // Bevy attaches an accessible child to its parent only when the parent is also accessible.
+                            crate::a11y::ax_node(accesskit::Role::GenericContainer, ""),
+                        ))
                         .with_children(|hdr| {
                             hdr.spawn((
                                 Text::new(title),

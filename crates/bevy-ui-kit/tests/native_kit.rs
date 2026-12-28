@@ -1910,6 +1910,25 @@ fn selected_nav_row_reports_selected_to_accessibility() {
 }
 
 #[test]
+fn sheet_close_button_is_parented_to_an_accessible_container() {
+    let mut app = TestUiApp::with_primary_window();
+    let _sheet =
+        UiSheet::new("Appearance").spawn_overlay(&mut app.world_mut().commands(), None, |_| {});
+    app.world_mut().flush();
+    app.tick_n(2);
+    let close = app
+        .find_a11y(Role::Button, "Close")
+        .expect("sheet close button");
+    let parent = app.world().get::<ChildOf>(close).unwrap().parent();
+    assert!(
+        app.world()
+            .get::<bevy::a11y::AccessibilityNode>(parent)
+            .is_some(),
+        "the close button's parent is an accessible node, so VoiceOver keeps it in the sheet's group"
+    );
+}
+
+#[test]
 fn escape_dismisses_a_popover_opened_from_a_sheet_before_the_sheet() {
     use bevy::input::{
         ButtonState,
