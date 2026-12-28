@@ -2607,6 +2607,47 @@ fn tree_branch_keys_and_accesskit_actions_share_disclosure_state() {
 }
 
 #[test]
+fn tree_mounted_with_a_hidden_selection_keeps_focus_and_selection() {
+    let mut app = TestUiApp::with_primary_window();
+    let outside = app.spawn_ui(|p| UiButton::secondary("Outside").spawn_in(p));
+    app.focus(outside);
+    let tree = app.spawn_ui(|p| {
+        UiTree::new(
+            "Files",
+            vec![
+                TreeNode {
+                    id: 1,
+                    label: "src".into(),
+                    depth: 0,
+                    has_children: true,
+                    expanded: false,
+                },
+                TreeNode {
+                    id: 2,
+                    label: "lib.rs".into(),
+                    depth: 1,
+                    has_children: false,
+                    expanded: false,
+                },
+            ],
+            Some(1),
+        )
+        .spawn_in(p)
+    });
+    app.tick_n(3);
+    assert_eq!(
+        app.world().resource::<InputFocus>().0,
+        Some(outside),
+        "mounting does not steal focus"
+    );
+    assert_eq!(
+        app.world().get::<UiSelectionState>(tree).unwrap().selected,
+        Some(1),
+        "mounting keeps the selection"
+    );
+}
+
+#[test]
 fn tree_caret_click_toggles_the_branch_without_selecting_it() {
     use bevy::a11y::AccessibilityNode;
     let mut app = TestUiApp::with_primary_window();
@@ -2693,7 +2734,7 @@ fn tree_caret_click_toggles_the_branch_without_selecting_it() {
     );
     assert_eq!(
         app.world().get::<UiSelectionState>(tree).unwrap().selected,
-        Some(0),
+        Some(1),
         "the caret does not change the selected row"
     );
 }

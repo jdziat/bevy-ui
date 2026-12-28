@@ -471,6 +471,7 @@ fn sync_tree_disclosure(
         &Children,
     )>,
     mut icons: Query<(&mut crate::icons::UiIcon, &mut Text)>,
+    added: Query<(), Added<TreeRow>>,
     mut focus: ResMut<InputFocus>,
     mut commands: Commands,
 ) {
@@ -497,7 +498,10 @@ fn sync_tree_disclosure(
                     ax.clear_hidden();
                 }
             }
+            // Only a collapse the user made moves focus or selection. A tree that mounts with
+            // a collapsed branch keeps both where they were.
             if let Some((_, branch)) = closed
+                && !added.contains(entity)
                 && (focus.get() == Some(entity) || selection.selected == Some(row_id.index))
             {
                 focus.set(branch);
