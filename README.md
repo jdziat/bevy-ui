@@ -99,7 +99,7 @@ Linux screen readers: Bevy does not enable `accesskit_unix` by default, so an ap
 AT-SPI bus socket does not (a minimal container or CI runner); the app keeps running. Turn the feature off for such environments.
 
 Known gaps: menus and surfaces are rendered by Bevy, not by native controls. The macOS glass-inspired themes use tinted fills, highlights, and rims, without backdrop sampling or compositor blur. There is no OS-native global menu bar integration.
-Also not yet done: live VoiceOver has not been run on macOS; popup material and shadow are matched by sampling and constant assertions, not by a pixel comparison; press-drag-release on menus is not implemented; and a popover owned by another popover is not covered by an Escape-order test.
+Also not yet done: live VoiceOver has not been run on macOS; popup material and shadow are matched by sampling and constant assertions, not by a pixel comparison; press-drag-release on menus is not implemented; and a popover owned by another popover is not covered by an Escape-order test. Keysheet shortcut rows are not in the accessibility tree; only the keysheet's header, search field and close button are.
 
 ## Licence
 
