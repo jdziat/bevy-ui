@@ -127,6 +127,18 @@ pub struct TreeNode {
     pub expanded: bool,
 }
 
+#[derive(Component)]
+struct TreeRow {
+    depth: usize,
+    expanded: Option<bool>,
+}
+
+#[derive(EntityEvent)]
+pub(crate) struct SetTreeExpanded {
+    pub entity: Entity,
+    pub expanded: bool,
+}
+
 /// Hierarchical indented tree view emitting [`ValueChange<usize>`] on row activation.
 pub struct UiTree {
     pub label: String,
@@ -172,6 +184,10 @@ impl UiTree {
                 p.spawn((
                     SelectableRow { owner, index },
                     ListGeometry::Tree { indent },
+                    TreeRow {
+                        depth: item.depth,
+                        expanded: item.has_children.then_some(item.expanded),
+                    },
                     Node {
                         width: Val::Percent(100.0_f32),
                         min_height: Val::Px(26.0_f32),
@@ -195,15 +211,21 @@ impl UiTree {
                 ))
                 .with_children(|r| {
                     if item.has_children {
-                        r.spawn(icon_node(
-                            if item.expanded {
-                                Icon::CaretDown
-                            } else {
-                                Icon::CaretRight
-                            },
-                            EM_SMALL,
-                            TokenColor::TextDim,
-                        ));
+                        // The caret is its own pointer target: a click toggles the branch
+                        // without also selecting the row.
+                        r.spawn((
+                            icon_node(
+                                if item.expanded {
+                                    Icon::CaretDown
+                                } else {
+                                    Icon::CaretRight
+                                },
+                                EM_SMALL,
+                                TokenColor::TextDim,
+                            ),
+                            Pickable::default(),
+                        ))
+                        .observe(toggle_tree_branch_on_caret_click);
                     } else {
                         r.spawn(Node {
                             width: Val::Px(EM_SMALL),
@@ -382,14 +404,136 @@ impl Plugin for ListPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_row_activate)
             .add_observer(on_list_key)
+            .add_observer(on_tree_disclosure)
             .add_observer(on_row_press_focus)
-            .add_systems(PostUpdate, sync_row_tab_stops)
+            .add_systems(
+                PostUpdate,
+                (sync_tree_disclosure, sync_row_tab_stops)
+                    .chain()
+                    .before(bevy::ui::UiSystems::Layout)
+                    .before(bevy::a11y::AccessibilitySystems::Update),
+            )
             .add_systems(
                 PostUpdate,
                 (sync_rows, sync_list_geometry)
+                    .after(sync_tree_disclosure)
                     .before(crate::theme::ThemeSyncSet)
                     .in_set(crate::UiStyleSet),
             );
+    }
+}
+
+fn toggle_tree_branch_on_caret_click(
+    mut click: On<Pointer<Click>>,
+    parents: Query<&ChildOf>,
+    rows: Query<&TreeRow>,
+    mut commands: Commands,
+) {
+    click.propagate(false);
+    let Ok(row_entity) = parents
+        .get(click.original_event_target())
+        .map(ChildOf::parent)
+    else {
+        return;
+    };
+    if let Ok(row) = rows.get(row_entity)
+        && let Some(expanded) = row.expanded
+    {
+        commands.trigger(SetTreeExpanded {
+            entity: row_entity,
+            expanded: !expanded,
+        });
+    }
+}
+
+fn on_tree_disclosure(
+    event: On<SetTreeExpanded>,
+    mut rows: Query<(&mut TreeRow, &Node), Without<bevy::ui::InteractionDisabled>>,
+) {
+    if let Ok((mut row, node)) = rows.get_mut(event.entity)
+        && node.display != Display::None
+        && row
+            .expanded
+            .is_some_and(|expanded| expanded != event.expanded)
+    {
+        row.expanded = Some(event.expanded);
+    }
+}
+
+fn sync_tree_disclosure(
+    owners: Query<(&Children, &UiSelectionState)>,
+    changed: Query<&SelectableRow, Changed<TreeRow>>,
+    mut rows: Query<(
+        &TreeRow,
+        &SelectableRow,
+        &mut Node,
+        &mut bevy::a11y::AccessibilityNode,
+        &Children,
+    )>,
+    mut icons: Query<(&mut crate::icons::UiIcon, &mut Text)>,
+    mut focus: ResMut<InputFocus>,
+    mut commands: Commands,
+) {
+    let dirty_owners: bevy::platform::collections::HashSet<_> =
+        changed.iter().map(|row| row.owner).collect();
+    for owner in dirty_owners {
+        let Ok((children, selection)) = owners.get(owner) else {
+            continue;
+        };
+        let mut closed: Option<(usize, Entity)> = None;
+        for entity in children.iter() {
+            let Ok((row, row_id, mut node, mut ax, children)) = rows.get_mut(entity) else {
+                continue;
+            };
+            if closed.is_some_and(|(depth, _)| row.depth <= depth) {
+                closed = None;
+            }
+            let hidden = closed.is_some();
+            if hidden != ax.is_hidden() {
+                node.display = if hidden { Display::None } else { Display::Flex };
+                if hidden {
+                    ax.set_hidden();
+                } else {
+                    ax.clear_hidden();
+                }
+            }
+            if let Some((_, branch)) = closed
+                && (focus.get() == Some(entity) || selection.selected == Some(row_id.index))
+            {
+                focus.set(branch);
+                commands.trigger(Activate { entity: branch });
+            }
+            if let Some(expanded) = row.expanded {
+                let (action, other, caret) = if expanded {
+                    (
+                        accesskit::Action::Collapse,
+                        accesskit::Action::Expand,
+                        Icon::CaretDown,
+                    )
+                } else {
+                    (
+                        accesskit::Action::Expand,
+                        accesskit::Action::Collapse,
+                        Icon::CaretRight,
+                    )
+                };
+                if ax.is_expanded() != Some(expanded) || !ax.supports_action(action) {
+                    ax.set_expanded(expanded);
+                    ax.remove_action(other);
+                    ax.add_action(action);
+                }
+                if let Some(icon_entity) = children.first()
+                    && let Ok((mut icon, mut text)) = icons.get_mut(*icon_entity)
+                    && icon.0 != caret
+                {
+                    icon.0 = caret;
+                    text.0 = caret.ch().to_string();
+                }
+                if !expanded && !hidden {
+                    closed = Some((row.depth, entity));
+                }
+            }
+        }
     }
 }
 
@@ -403,6 +547,7 @@ fn sync_row_tab_stops(
         &SelectableRow,
         Has<bevy::ui::InteractionDisabled>,
         Has<TabIndex>,
+        &Node,
     )>,
 ) {
     use std::collections::HashMap;
@@ -410,8 +555,8 @@ fn sync_row_tab_stops(
     // The stop row per owner: the selected row if enabled, else the first enabled row.
     let mut stop_of: HashMap<Entity, usize> = HashMap::new();
     let mut enabled_first: HashMap<Entity, usize> = HashMap::new();
-    for (_, row, disabled, _) in &rows {
-        if disabled {
+    for (_, row, disabled, _, node) in &rows {
+        if disabled || node.display == Display::None {
             continue;
         }
         enabled_first
@@ -424,14 +569,17 @@ fn sync_row_tab_stops(
             continue;
         };
         let selected_enabled = state.selected.filter(|&sel| {
-            rows.iter()
-                .any(|(_, row, disabled, _)| row.owner == owner && row.index == sel && !disabled)
+            rows.iter().any(|(_, row, disabled, _, node)| {
+                row.owner == owner && row.index == sel && !disabled && node.display != Display::None
+            })
         });
         stop_of.insert(owner, selected_enabled.unwrap_or(first));
     }
 
-    for (entity, row, disabled, has_stop) in &rows {
-        let is_stop = !disabled && stop_of.get(&row.owner) == Some(&row.index);
+    for (entity, row, disabled, has_stop, node) in &rows {
+        let is_stop = !disabled
+            && node.display != Display::None
+            && stop_of.get(&row.owner) == Some(&row.index);
         match (is_stop, has_stop) {
             (true, false) => {
                 commands.entity(entity).insert(TabIndex(0));
@@ -480,6 +628,7 @@ fn on_list_key(
         Option<&InheritedVisibility>,
     )>,
     children: Query<&Children>,
+    tree_rows: Query<&TreeRow>,
     mut commands: Commands,
 ) {
     if event.input.state != bevy::input::ButtonState::Pressed
@@ -490,21 +639,44 @@ fn on_list_key(
     let key = event.input.key_code;
     if !matches!(
         key,
-        KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::Home | KeyCode::End
+        KeyCode::ArrowUp
+            | KeyCode::ArrowDown
+            | KeyCode::ArrowLeft
+            | KeyCode::ArrowRight
+            | KeyCode::Home
+            | KeyCode::End
     ) {
         return;
     }
-    let Ok((_, current, geometry, ..)) = rows.get(event.focused_entity) else {
+    let Ok((_, current, geometry, node, false, _)) = rows.get(event.focused_entity) else {
         return;
     };
-    if !is_navigable_row(geometry) {
+    if !is_navigable_row(geometry) || node.display == Display::None {
         return;
     }
     let Ok(siblings) = children.get(current.owner) else {
         return;
     };
+    let tree = tree_rows.get(event.focused_entity).ok();
+    if matches!(key, KeyCode::ArrowLeft | KeyCode::ArrowRight) && tree.is_none() {
+        return;
+    }
     event.propagate(false);
-    let eligible = siblings.iter().filter_map(|entity| {
+    if let Some(tree) = tree {
+        let requested = match key {
+            KeyCode::ArrowRight if tree.expanded == Some(false) => Some(true),
+            KeyCode::ArrowLeft if tree.expanded == Some(true) => Some(false),
+            _ => None,
+        };
+        if let Some(expanded) = requested {
+            commands.trigger(SetTreeExpanded {
+                entity: event.focused_entity,
+                expanded,
+            });
+            return;
+        }
+    }
+    let mut eligible = siblings.iter().filter_map(|entity| {
         let (entity, row, geometry, node, false, visibility) = rows.get(entity).ok()? else {
             return None;
         };
@@ -523,6 +695,34 @@ fn on_list_key(
             .min_by_key(|(i, _)| *i),
         KeyCode::Home => eligible.min_by_key(|(i, _)| *i),
         KeyCode::End => eligible.max_by_key(|(i, _)| *i),
+        KeyCode::ArrowRight => {
+            let tree = tree.expect("tree-only key");
+            let end = siblings
+                .iter()
+                .skip(current.index + 1)
+                .position(|entity| {
+                    tree_rows
+                        .get(entity)
+                        .is_ok_and(|row| row.depth <= tree.depth)
+                })
+                .map_or(siblings.len(), |offset| current.index + 1 + offset);
+            eligible.find(|&(i, e)| {
+                i > current.index
+                    && i < end
+                    && tree_rows
+                        .get(e)
+                        .is_ok_and(|row| row.depth == tree.depth.saturating_add(1))
+            })
+        }
+        KeyCode::ArrowLeft => {
+            let depth = tree.expect("tree-only key").depth;
+            let parent = siblings
+                .iter()
+                .take(current.index)
+                .filter(|&entity| tree_rows.get(entity).is_ok_and(|row| row.depth < depth))
+                .last();
+            eligible.find(|&(_, entity)| Some(entity) == parent)
+        }
         _ => unreachable!(),
     };
     if let Some((_, entity)) = target.filter(|(_, entity)| *entity != event.focused_entity) {

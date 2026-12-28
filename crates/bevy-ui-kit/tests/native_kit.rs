@@ -2524,6 +2524,223 @@ fn table_cells_after_the_first_column_are_readable() {
 }
 
 #[test]
+fn tree_branch_keys_and_accesskit_actions_share_disclosure_state() {
+    use bevy::a11y::AccessibilityNode;
+    use bevy::input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    };
+    let mut app = TestUiApp::with_primary_window();
+    let tree = app.spawn_ui(|p| {
+        UiTree::new(
+            "Files",
+            vec![
+                TreeNode {
+                    id: 1,
+                    label: "src".into(),
+                    depth: 0,
+                    has_children: true,
+                    expanded: false,
+                },
+                TreeNode {
+                    id: 2,
+                    label: "lib.rs".into(),
+                    depth: 1,
+                    has_children: false,
+                    expanded: false,
+                },
+            ],
+            Some(0),
+        )
+        .spawn_in(p)
+    });
+    let (branch, leaf) = {
+        let rows = app.world().get::<Children>(tree).unwrap();
+        (rows[0], rows[1])
+    };
+    for entity in [branch, leaf] {
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(InheritedVisibility::VISIBLE);
+    }
+    app.focus(branch);
+    let key = |app: &mut TestUiApp, key_code, logical_key| {
+        app.world_mut().write_message(KeyboardInput {
+            key_code,
+            logical_key,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.tick_n(2);
+    };
+    let state = |app: &TestUiApp| {
+        (
+            app.world()
+                .get::<AccessibilityNode>(branch)
+                .unwrap()
+                .is_expanded(),
+            app.world()
+                .get::<AccessibilityNode>(leaf)
+                .unwrap()
+                .is_hidden(),
+            app.world().get::<Node>(leaf).unwrap().display,
+        )
+    };
+    assert_eq!(state(&app), (Some(false), true, Display::None));
+    key(&mut app, KeyCode::ArrowRight, Key::ArrowRight);
+    assert_eq!(state(&app), (Some(true), false, Display::Flex));
+    assert_eq!(app.world().resource::<InputFocus>().0, Some(branch));
+    key(&mut app, KeyCode::ArrowRight, Key::ArrowRight);
+    assert_eq!(app.world().resource::<InputFocus>().0, Some(leaf));
+    key(&mut app, KeyCode::ArrowLeft, Key::ArrowLeft);
+    assert_eq!(app.world().resource::<InputFocus>().0, Some(branch));
+    key(&mut app, KeyCode::ArrowLeft, Key::ArrowLeft);
+    assert_eq!(state(&app), (Some(false), true, Display::None));
+    app.send_a11y_action(branch, Action::Expand);
+    assert_eq!(state(&app), (Some(true), false, Display::Flex));
+    app.focus(leaf);
+    app.send_a11y_action(branch, Action::Collapse);
+    assert_eq!(state(&app), (Some(false), true, Display::None));
+    assert_eq!(app.world().resource::<InputFocus>().0, Some(branch));
+}
+
+#[test]
+fn tree_caret_click_toggles_the_branch_without_selecting_it() {
+    use bevy::a11y::AccessibilityNode;
+    let mut app = TestUiApp::with_primary_window();
+    let tree = app.spawn_ui(|p| {
+        UiTree::new(
+            "Files",
+            vec![
+                TreeNode {
+                    id: 1,
+                    label: "src".into(),
+                    depth: 0,
+                    has_children: true,
+                    expanded: false,
+                },
+                TreeNode {
+                    id: 2,
+                    label: "lib.rs".into(),
+                    depth: 1,
+                    has_children: false,
+                    expanded: false,
+                },
+            ],
+            Some(1),
+        )
+        .spawn_in(p)
+    });
+    let branch = app.world().get::<Children>(tree).unwrap()[0];
+    let caret = app.world().get::<Children>(branch).unwrap()[0];
+    let leaf = app.world().get::<Children>(tree).unwrap()[1];
+    app.world_mut()
+        .entity_mut(branch)
+        .insert(InheritedVisibility::VISIBLE);
+    app.world_mut()
+        .entity_mut(leaf)
+        .insert(InheritedVisibility::VISIBLE);
+    {
+        use bevy::camera::NormalizedRenderTarget;
+        use bevy::picking::{
+            backend::HitData,
+            events::{Click, Pointer},
+            pointer::{Location, PointerButton, PointerId},
+        };
+        let window = app
+            .world_mut()
+            .query_filtered::<Entity, With<bevy::window::PrimaryWindow>>()
+            .single(app.world())
+            .unwrap();
+        let location = Location {
+            target: NormalizedRenderTarget::Window(
+                bevy::window::WindowRef::Primary
+                    .normalize(Some(window))
+                    .unwrap(),
+            ),
+            position: Vec2::ZERO,
+        };
+        let hit = HitData {
+            camera: Entity::PLACEHOLDER,
+            depth: 0.0,
+            position: None,
+            normal: None,
+        };
+        app.world_mut().trigger(Pointer::new(
+            PointerId::Mouse,
+            location,
+            Click {
+                button: PointerButton::Primary,
+                hit,
+                duration: std::time::Duration::ZERO,
+            },
+            caret,
+        ));
+    }
+    app.tick_n(2);
+    assert_eq!(
+        app.world()
+            .get::<AccessibilityNode>(branch)
+            .unwrap()
+            .is_expanded(),
+        Some(true)
+    );
+    assert_eq!(
+        app.world().get::<Node>(leaf).unwrap().display,
+        Display::Flex
+    );
+    assert_eq!(
+        app.world().get::<UiSelectionState>(tree).unwrap().selected,
+        Some(0),
+        "the caret does not change the selected row"
+    );
+}
+
+#[test]
+fn collapsing_a_branch_moves_a_hidden_selection_to_the_branch() {
+    use bevy::a11y::AccessibilityNode;
+    let mut app = TestUiApp::with_primary_window();
+    let tree = app.spawn_ui(|p| {
+        UiTree::new(
+            "Files",
+            vec![
+                TreeNode {
+                    id: 1,
+                    label: "src".into(),
+                    depth: 0,
+                    has_children: true,
+                    expanded: true,
+                },
+                TreeNode {
+                    id: 2,
+                    label: "lib.rs".into(),
+                    depth: 1,
+                    has_children: false,
+                    expanded: false,
+                },
+            ],
+            Some(1),
+        )
+        .spawn_in(p)
+    });
+    let branch = app.world().get::<Children>(tree).unwrap()[0];
+    let leaf = app.world().get::<Children>(tree).unwrap()[1];
+    app.world_mut()
+        .entity_mut(branch)
+        .insert(InheritedVisibility::VISIBLE);
+    app.world_mut()
+        .entity_mut(leaf)
+        .insert(InheritedVisibility::VISIBLE);
+    app.send_a11y_action(branch, Action::Collapse);
+    assert_eq!(
+        app.world().get::<UiSelectionState>(tree).unwrap().selected,
+        Some(0)
+    );
+}
+
+#[test]
 fn tree_arrows_move_focus_between_rows() {
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};

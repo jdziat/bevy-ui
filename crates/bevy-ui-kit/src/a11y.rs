@@ -130,6 +130,7 @@ fn dispatch_a11y_actions(
     mut focus: ResMut<InputFocus>,
     mut focus_visible: ResMut<InputFocusVisible>,
     disabled: Query<&bevy::ui::InteractionDisabled>,
+    nodes: Query<&AccessibilityNode>,
     sliders: Query<(&SliderValue, &SliderRange, Option<&SliderStep>)>,
     mut steppers: Query<&mut crate::slider::UiStepperState>,
     checked: Query<Has<bevy::ui::Checked>, With<bevy::ui_widgets::Checkbox>>,
@@ -138,10 +139,20 @@ fn dispatch_a11y_actions(
         let Some(entity) = Entity::try_from_bits(req.0.target.0) else {
             continue;
         };
-        if disabled.contains(entity) {
+        if disabled.contains(entity) || nodes.get(entity).is_ok_and(|node| node.is_hidden()) {
             continue;
         }
         match req.0.action {
+            Action::Expand | Action::Collapse => {
+                if nodes.get(entity).is_ok_and(|node| {
+                    node.role() == Role::TreeItem && node.supports_action(req.0.action)
+                }) {
+                    commands.trigger(crate::list::SetTreeExpanded {
+                        entity,
+                        expanded: req.0.action == Action::Expand,
+                    });
+                }
+            }
             Action::Focus => {
                 focus.set(entity);
                 focus_visible.0 = true;
