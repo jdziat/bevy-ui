@@ -2898,8 +2898,8 @@ fn tree_caret_click_toggles_the_branch_without_selecting_it() {
     );
     assert_eq!(
         app.world().get::<UiSelectionState>(tree).unwrap().selected,
-        Some(1),
-        "the caret does not change the selected row"
+        Some(0),
+        "a caret click selects the branch's row as well as toggling it"
     );
 }
 

@@ -441,6 +441,8 @@ fn toggle_tree_branch_on_caret_click(
     if let Ok(row) = rows.get(row_entity)
         && let Some(expanded) = row.expanded
     {
+        // A caret click toggles the branch and also selects its row.
+        commands.trigger(Activate { entity: row_entity });
         commands.trigger(SetTreeExpanded {
             entity: row_entity,
             expanded: !expanded,
