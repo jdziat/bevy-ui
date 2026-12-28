@@ -22,27 +22,6 @@ pub(crate) fn style_mac_menu_panel(node: &mut Node) {
     node.row_gap = Val::ZERO;
 }
 
-/// Attach a menu flush in x, with a small gap in y. Flip to the roomier side if it
-/// does not fit below, then keep its origin inside the viewport margins.
-pub(crate) fn place_mac_select(anchor: Rect, size: Vec2, viewport: Vec2) -> Vec2 {
-    const GAP: f32 = 2.0;
-    const EDGE: f32 = 8.0;
-    let below = viewport.y - EDGE - anchor.max.y - GAP;
-    let above = anchor.min.y - GAP - EDGE;
-    let top = if size.y <= below || below >= above {
-        anchor.max.y + GAP
-    } else {
-        anchor.min.y - GAP - size.y
-    };
-    Vec2::new(
-        anchor
-            .min
-            .x
-            .clamp(EDGE, (viewport.x - size.x - EDGE).max(EDGE)),
-        top.clamp(EDGE, (viewport.y - size.y - EDGE).max(EDGE)),
-    )
-}
-
 /// Event emitted on the popover root entity right before it is dismissed.
 #[derive(EntityEvent, Clone, Copy, Debug)]
 pub struct PopoverClosed {

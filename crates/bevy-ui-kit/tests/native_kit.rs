@@ -3154,7 +3154,7 @@ fn long_macos_select_caps_to_available_space_and_scrolls() {
     let first = app.find_a11y(Role::ListBoxOption, "Option 0").unwrap();
     let panel = app.world().get::<ChildOf>(first).unwrap().parent();
     let node = app.world().get::<Node>(panel).unwrap();
-    assert_eq!(node.max_height, Val::Px(100.0));
+    assert_eq!(node.max_height, Val::Px(144.0));
     assert_eq!(node.top, Val::Px(8.0));
     assert_eq!(node.overflow, Overflow::scroll_y());
     assert!(app.world().get::<ScrollPosition>(panel).is_some());
@@ -3166,12 +3166,12 @@ fn long_macos_select_caps_to_available_space_and_scrolls() {
     let last = app.find_a11y(Role::ListBoxOption, "Option 19").unwrap();
     app.world_mut().entity_mut(panel).insert((
         ComputedNode {
-            size: Vec2::new(104.0, 100.0),
+            size: Vec2::new(104.0, 144.0),
             content_size: Vec2::new(104.0, 488.0),
             inverse_scale_factor: 1.0,
             ..default()
         },
-        UiGlobalTransform::from_xy(92.0, 58.0),
+        UiGlobalTransform::from_xy(92.0, 80.0),
     ));
     app.world_mut().entity_mut(last).insert((
         ComputedNode {
@@ -3190,7 +3190,7 @@ fn long_macos_select_caps_to_available_space_and_scrolls() {
     });
     app.tick_n(2);
     assert_eq!(app.world().resource::<InputFocus>().0, Some(last));
-    assert_eq!(app.world().get::<ScrollPosition>(panel).unwrap().y, 384.0);
+    assert_eq!(app.world().get::<ScrollPosition>(panel).unwrap().y, 340.0);
     app.world_mut().get_mut::<ScrollPosition>(panel).unwrap().y = 20.0;
     app.tick_n(2);
     assert_eq!(app.world().get::<ScrollPosition>(panel).unwrap().y, 20.0);
@@ -3205,7 +3205,7 @@ fn long_macos_select_caps_to_available_space_and_scrolls() {
         window,
     });
     app.tick();
-    assert_eq!(app.world().get::<ScrollPosition>(panel).unwrap().y, 384.0);
+    assert_eq!(app.world().get::<ScrollPosition>(panel).unwrap().y, 340.0);
 
     // Simulate a bottom-aligned trigger moving as the window shrinks.
     app.world_mut()
@@ -3222,11 +3222,11 @@ fn long_macos_select_caps_to_available_space_and_scrolls() {
 }
 
 #[test]
-fn macos_select_popup_matches_trigger_and_flips_above_without_covering_it() {
+fn macos_select_popup_aligns_selected_row_and_clamps_to_viewport() {
     use bevy::ui::{BoxShadow, UiGlobalTransform};
     use bevy::window::{PrimaryWindow, WindowResolution};
     use bevy_ui_kit::icons::UiIcon;
-    for (trigger_top, expected_top) in [(40.0, 66.0), (250.0, 192.0)] {
+    for (trigger_top, expected_top) in [(40.0, 12.0), (270.0, 236.0)] {
         let mut app = TestUiApp::new();
         app.set_theme(UiTheme::from_look(
             Look::resolve(
@@ -3251,8 +3251,8 @@ fn macos_select_popup_matches_trigger_and_flips_above_without_covering_it() {
         let trigger = app.spawn_ui(|p| {
             UiSelect::new(
                 "Theme",
-                ["Dark", "A long option name that must not widen the panel"],
-                0,
+                ["A long option name that must not widen the panel", "Dark"],
+                1,
             )
             .width(104.0)
             .spawn_in(p)
@@ -3273,7 +3273,7 @@ fn macos_select_popup_matches_trigger_and_flips_above_without_covering_it() {
         assert_eq!((node.width, node.min_width), (Val::Px(104.0), Val::Auto));
         assert_eq!(
             (node.left, node.top),
-            (Val::Px(40.0), Val::Px(expected_top))
+            (Val::Px(26.0), Val::Px(expected_top))
         );
         assert_eq!(node.row_gap, Val::ZERO);
         assert_eq!(node.padding, UiRect::all(Val::Px(3.0)));
@@ -3307,14 +3307,14 @@ fn macos_select_popup_matches_trigger_and_flips_above_without_covering_it() {
             };
             assert_eq!(app.world().get::<Visibility>(check), Some(&expected));
         }
-        // Above uses the measured height, not the opening estimate.
+        // At the bottom edge, clamp against the measured height.
         app.world_mut()
             .get_mut::<ComputedNode>(panel)
             .unwrap()
             .size
             .y = 60.0;
         app.tick();
-        let top = if trigger_top == 250.0 { 188.0 } else { 66.0 };
+        let top = if trigger_top == 270.0 { 232.0 } else { 12.0 };
         assert_eq!(app.world().get::<Node>(panel).unwrap().top, Val::Px(top));
     }
 }

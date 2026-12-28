@@ -19,7 +19,7 @@ use crate::a11y::{ax_node, ax_option};
 use crate::controls::{self, Size, fg_wash, windows_control_edge};
 use crate::focus::{FocusRing, FocusTrap, FocusTrapEscape};
 use crate::icons::{EM_SMALL, Icon, icon_node};
-use crate::popover::{MAC_MENU_INSET, MAC_MENU_ROW_HEIGHT, place_mac_select, style_mac_menu_panel};
+use crate::popover::{MAC_MENU_INSET, MAC_MENU_ROW_HEIGHT, style_mac_menu_panel};
 use crate::scroll::UiScrollContainer;
 use crate::theme::{
     FontRole, SurfaceKind, TextRole, TextSizeRole, TokenColor, UiTheme, UiWindowActive, lerp_rgb,
@@ -68,6 +68,7 @@ struct SelectPopupPanel {
     anchor_bottom: f32,
     min_width: f32,
     mac_anchor: Option<Rect>,
+    opening_row_center: f32,
 }
 
 #[derive(Component, Clone, Copy, Debug)]
@@ -303,6 +304,15 @@ fn on_select_activate(
         _ => Rect::from_corners(Vec2::splat(16.0), Vec2::new(236.0, 48.0)),
     };
     let mac_anchor = mac.then_some(anchor);
+    let row_height = mac_select_row_height(theme.look.text_scale);
+    let opening_index = if selected < options.len() {
+        selected
+    } else {
+        0
+    };
+    let opening_row_center = MAC_MENU_INSET + (opening_index as f32 + 0.5) * row_height;
+    let menu_height = options.len() as f32 * row_height + 2.0 * MAC_MENU_INSET;
+    let mut initial_scroll = 0.0;
     let popup_width = if let (true, Ok(win)) = (mac, windows.single()) {
         let scale = ui_scale.as_deref().map_or(1.0, |s| s.0.max(0.1));
         anchor.width().min((win.width() / scale - 16.0).max(1.0))
@@ -325,23 +335,26 @@ fn on_select_activate(
 
     let initial_max_height = windows.single().ok().map_or(Val::Auto, |window| {
         let scale = ui_scale.as_deref().map_or(1.0, |scale| scale.0.max(0.1));
-        Val::Px(popup_height_limit(mac_anchor, window.height() / scale))
+        Val::Px(popup_height_limit(window.height() / scale))
     });
     let (initial_left, initial_top) = if let Some(anchor) = mac_anchor {
         if let Ok(win) = windows.single() {
             let scale = ui_scale.as_deref().map_or(1.0, |s| s.0.max(0.1));
-            let height = options.len() as f32 * MAC_MENU_ROW_HEIGHT + 2.0 * MAC_MENU_INSET;
+            let height = menu_height.min(popup_height_limit(win.height() / scale));
             let pos = place_mac_select(
                 anchor,
-                Vec2::new(
-                    popup_width,
-                    height.min(popup_height_limit(Some(anchor), win.height() / scale)),
-                ),
+                Vec2::new(popup_width, height),
                 Vec2::new(win.width(), win.height()) / scale,
+                opening_row_center,
             );
+            initial_scroll = (pos.y + opening_row_center - anchor.center().y)
+                .clamp(0.0, (menu_height - height).max(0.0));
             (pos.x, pos.y)
         } else {
-            (anchor.min.x, anchor.max.y + 2.0)
+            (
+                anchor.min.x - MAC_SELECT_LABEL_OUTSET,
+                anchor.center().y - opening_row_center,
+            )
         }
     } else if let Ok(win) = windows.single() {
         let scale = ui_scale
@@ -422,10 +435,11 @@ fn on_select_activate(
                     anchor_bottom,
                     min_width,
                     mac_anchor,
+                    opening_row_center,
                 },
                 surface_node(SurfaceKind::Popover, panel),
                 ax_node(accesskit::Role::ListBox, label),
-                ScrollPosition::default(),
+                ScrollPosition(Vec2::new(0.0, initial_scroll)),
                 UiScrollContainer {
                     line_height: if mac { MAC_MENU_ROW_HEIGHT } else { 28.0 },
                     ..default()
@@ -437,16 +451,16 @@ fn on_select_activate(
                     let mut row_cmd = menu.spawn((
                         Node {
                             width: Val::Percent(100.0_f32),
-                            min_height: Val::Px(if mac { MAC_MENU_ROW_HEIGHT } else { 26.0 }),
+                            min_height: Val::Px(if mac { row_height } else { 26.0 }),
                             flex_shrink: 0.0,
                             padding: if mac {
-                                UiRect::horizontal(Val::Px(4.0))
+                                UiRect::horizontal(Val::Px(MAC_SELECT_ROW_PADDING))
                             } else {
                                 UiRect::axes(Val::Px(8.0), Val::Px(3.0))
                             },
                             justify_content: JustifyContent::FlexStart,
                             align_items: AlignItems::Center,
-                            column_gap: Val::Px(if mac { 4.0 } else { 6.0 }),
+                            column_gap: Val::Px(if mac { MAC_SELECT_ROW_GAP } else { 6.0 }),
                             border_radius: BorderRadius::all(Val::Px(5.0_f32)),
                             ..default()
                         },
@@ -465,7 +479,7 @@ fn on_select_activate(
                         // Dedicated left checkmark column (authentic macOS NSPopUpButton / NSMenu).
                         row.spawn(Node {
                             flex_shrink: if mac { 0.0 } else { 1.0 },
-                            width: Val::Px(14.0_f32),
+                            width: Val::Px(MAC_SELECT_CHECK_SLOT),
                             height: Val::Px(14.0_f32),
                             justify_content: JustifyContent::Center,
                             align_items: AlignItems::Center,
@@ -523,17 +537,41 @@ fn on_select_activate(
     });
 }
 
-fn popup_height_limit(anchor: Option<Rect>, viewport_height: f32) -> f32 {
-    let full_height = (viewport_height - 16.0).max(1.0);
-    if let Some(anchor) = anchor {
-        // Match the edge and trigger gap used by place_mac_select. If neither
-        // side fits a row, allow overlap rather than showing an empty strip.
-        let available = (anchor.min.y - 10.0).max(viewport_height - anchor.max.y - 10.0);
-        if available >= MAC_MENU_ROW_HEIGHT + 2.0 * MAC_MENU_INSET {
-            return available.min(full_height);
-        }
-    }
-    full_height
+const MAC_SELECT_TRIGGER_LABEL_INSET: f32 = 12.0;
+const MAC_SELECT_ROW_PADDING: f32 = 4.0;
+const MAC_SELECT_CHECK_SLOT: f32 = 14.0;
+const MAC_SELECT_ROW_GAP: f32 = 4.0;
+const MAC_SELECT_LABEL_OUTSET: f32 =
+    MAC_MENU_INSET + MAC_SELECT_ROW_PADDING + MAC_SELECT_CHECK_SLOT + MAC_SELECT_ROW_GAP
+        - MAC_SELECT_TRIGGER_LABEL_INSET;
+const POPUP_EDGE: f32 = 8.0;
+
+fn mac_select_row_height(text_scale: f32) -> f32 {
+    let text_scale = if text_scale.is_finite() {
+        text_scale.clamp(0.8, 2.0)
+    } else {
+        1.0
+    };
+    (MAC_MENU_ROW_HEIGHT * text_scale)
+        .round()
+        .max(MAC_MENU_ROW_HEIGHT)
+}
+
+fn popup_height_limit(viewport_height: f32) -> f32 {
+    (viewport_height - 2.0 * POPUP_EDGE).max(1.0)
+}
+
+// AppKit positions the chosen row over the trigger and aligns the two titles.
+// Keep that as the preferred origin, but never place the panel past a window edge.
+fn place_mac_select(anchor: Rect, size: Vec2, viewport: Vec2, row_center: f32) -> Vec2 {
+    (Vec2::new(
+        anchor.min.x - MAC_SELECT_LABEL_OUTSET,
+        anchor.center().y - row_center,
+    ))
+    .clamp(
+        Vec2::splat(POPUP_EDGE),
+        (viewport - size - Vec2::splat(POPUP_EDGE)).max(Vec2::splat(POPUP_EDGE)),
+    )
 }
 
 fn clamp_select_popups(
@@ -558,7 +596,7 @@ fn clamp_select_popups(
             })
         });
         let mac_anchor = p.mac_anchor.map(|fallback| live_anchor.unwrap_or(fallback));
-        let cap = popup_height_limit(mac_anchor, vh);
+        let cap = popup_height_limit(vh);
         if node.max_height != Val::Px(cap) {
             node.max_height = Val::Px(cap);
         }
@@ -567,7 +605,12 @@ fn clamp_select_popups(
             let height = (computed.size().y * computed.inverse_scale_factor()).min(cap);
             // Wait for layout rather than replacing the opening estimate with zero height.
             if height > 0.0 {
-                let pos = place_mac_select(anchor, Vec2::new(width, height), Vec2::new(vw, vh));
+                let pos = place_mac_select(
+                    anchor,
+                    Vec2::new(width, height),
+                    Vec2::new(vw, vh),
+                    p.opening_row_center,
+                );
                 if (node.left, node.top, node.width)
                     != (Val::Px(pos.x), Val::Px(pos.y), Val::Px(width))
                 {
@@ -887,7 +930,7 @@ fn sync_select_visuals(
         });
         let pad = if mac {
             UiRect {
-                left: Val::Px(11.0), // 12 pt title inset including the border
+                left: Val::Px(MAC_SELECT_TRIGGER_LABEL_INSET - 1.0),
                 right: Val::Px(5.0), // 6 pt caret slot inset; center is 14 pt from the edge
                 ..UiRect::ZERO
             }
