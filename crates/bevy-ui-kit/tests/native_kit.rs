@@ -338,7 +338,9 @@ fn disclosure_meter_divider_empty_stat_card_and_select_render_and_interact() {
     // Open select & pick "Light"
     app.activate(select_e);
     assert!(app.world().get::<UiSelectState>(select_e).unwrap().open);
-    let light_opt = app.find_a11y(Role::Button, "Light").expect("Light option");
+    let light_opt = app
+        .find_a11y(Role::ListBoxOption, "Light")
+        .expect("Light option");
     app.activate(light_opt);
     let st = app.world().get::<UiSelectState>(select_e).unwrap();
     assert_eq!(st.selected, 1);
@@ -1136,7 +1138,7 @@ fn select_inside_settings_group_spawns_unclipped_root_portal() {
     app.tick_n(2);
 
     let opt_light = app
-        .find_a11y(Role::Button, "Light")
+        .find_a11y(Role::ListBoxOption, "Light")
         .expect("Select option spawned");
     // Walk ancestors of the option row: it must NOT be a child of select_e (which sits inside clipped SettingsGroupBody).
     let mut cur = opt_light;
@@ -2020,7 +2022,23 @@ fn select_popup_takes_focus_and_arrows_move_between_options() {
     app.tick_n(3);
 
     // Opening the popup moves focus to its selected option ("Light"), without any test-side focus call.
-    let light = app.find_a11y(Role::Button, "Light").expect("Light option");
+    let light = app
+        .find_a11y(Role::ListBoxOption, "Light")
+        .expect("Light option");
+    let panel = app.world().get::<ChildOf>(light).unwrap().parent();
+    let ax = |app: &TestUiApp, entity| {
+        app.world()
+            .get::<bevy::a11y::AccessibilityNode>(entity)
+            .unwrap()
+            .0
+            .clone()
+    };
+    assert_eq!(ax(&app, panel).role(), Role::ListBox);
+    assert_eq!(
+        ax(&app, select_e).controls(),
+        &[accesskit::NodeId(panel.to_bits())]
+    );
+    assert_eq!(ax(&app, light).is_selected(), Some(true));
     assert_eq!(
         app.world().resource::<InputFocus>().0,
         Some(light),
@@ -2038,13 +2056,36 @@ fn select_popup_takes_focus_and_arrows_move_between_options() {
     app.tick_n(3);
 
     let system = app
-        .find_a11y(Role::Button, "System")
+        .find_a11y(Role::ListBoxOption, "System")
         .expect("System option");
     assert_eq!(
         app.world().resource::<InputFocus>().0,
         Some(system),
         "ArrowDown moves focus to the next option"
     );
+    assert_eq!(ax(&app, light).is_selected(), Some(true));
+    assert_eq!(ax(&app, system).is_selected(), Some(false));
+
+    let dark = app.find_a11y(Role::ListBoxOption, "Dark").unwrap();
+    app.world_mut()
+        .get_mut::<UiSelectState>(select_e)
+        .unwrap()
+        .selected = 0;
+    app.tick_n(2);
+    assert_eq!(ax(&app, dark).is_selected(), Some(true));
+    assert_eq!(ax(&app, light).is_selected(), Some(false));
+    assert_eq!(app.world().resource::<InputFocus>().0, Some(system));
+
+    app.activate(system);
+    assert!(app.world().get_entity(panel).is_err());
+    assert!(ax(&app, select_e).controls().is_empty());
+    app.activate(select_e);
+    let system = app.find_a11y(Role::ListBoxOption, "System").unwrap();
+    assert_eq!(ax(&app, system).is_selected(), Some(true));
+    for label in ["Dark", "Light"] {
+        let row = app.find_a11y(Role::ListBoxOption, label).unwrap();
+        assert_eq!(ax(&app, row).is_selected(), Some(false));
+    }
 }
 
 #[test]
@@ -3060,7 +3101,7 @@ fn macos_select_popup_matches_trigger_and_flips_above_without_covering_it() {
             UiGlobalTransform::from_xy(184.0, (trigger_top + 12.0) * 2.0),
         ));
         app.activate(trigger);
-        let row = app.find_a11y(Role::Button, "Dark").unwrap();
+        let row = app.find_a11y(Role::ListBoxOption, "Dark").unwrap();
         let panel = app.world().get::<ChildOf>(row).unwrap().parent();
         let node = app.world().get::<Node>(panel).unwrap();
         assert_eq!((node.width, node.min_width), (Val::Px(104.0), Val::Auto));
@@ -3090,13 +3131,15 @@ fn macos_select_popup_matches_trigger_and_flips_above_without_covering_it() {
                 app.world().get::<Node>(children[1]).unwrap().overflow,
                 Overflow::clip_x()
             );
-            if e == row {
-                let check = app.world().get::<Children>(children[0]).unwrap()[0];
-                assert_eq!(app.world().get::<UiIcon>(check).unwrap().0, Icon::Check);
-                assert_eq!(app.world().get::<TextFont>(check).unwrap().font_size, 12.0);
+            let check = app.world().get::<Children>(children[0]).unwrap()[0];
+            assert_eq!(app.world().get::<UiIcon>(check).unwrap().0, Icon::Check);
+            assert_eq!(app.world().get::<TextFont>(check).unwrap().font_size, 12.0);
+            let expected = if e == row {
+                Visibility::Inherited
             } else {
-                assert!(app.world().get::<Children>(children[0]).is_none());
-            }
+                Visibility::Hidden
+            };
+            assert_eq!(app.world().get::<Visibility>(check), Some(&expected));
         }
         // Above uses the measured height, not the opening estimate.
         app.world_mut()

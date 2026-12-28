@@ -15,7 +15,7 @@ use bevy::ui_widgets::{Activate, Button as CoreButton, ValueChange};
 use bevy::window::PrimaryWindow;
 use bevy_ui_core::tokens::Scheme;
 
-use crate::a11y::ax_button;
+use crate::a11y::{ax_node, ax_option};
 use crate::controls::{self, Size, fg_wash, windows_control_edge};
 use crate::focus::{FocusRing, FocusTrap, FocusTrapEscape};
 use crate::icons::{EM_SMALL, Icon, icon_node};
@@ -61,6 +61,7 @@ struct SelectBackdrop {
 
 #[derive(Component, Clone, Copy, Debug)]
 struct SelectPopupPanel {
+    select: Entity,
     anchor_left: f32,
     anchor_top: f32,
     anchor_bottom: f32,
@@ -193,6 +194,8 @@ impl Plugin for SelectPlugin {
                 (
                     sync_select_visuals.before(crate::theme::ThemeSyncSet),
                     clamp_select_popups,
+                    sync_select_popup_accessibility
+                        .before(bevy::a11y::AccessibilitySystems::Update),
                 )
                     .in_set(crate::UiStyleSet),
             );
@@ -277,6 +280,7 @@ fn on_select_activate(
     };
     st.open = true;
     let options = st.options.clone();
+    let label = st.label.clone();
     let selected = st.selected;
     let select = activate.entity;
 
@@ -393,6 +397,7 @@ fn on_select_activate(
         layer
             .spawn((
                 SelectPopupPanel {
+                    select,
                     anchor_left,
                     anchor_top,
                     anchor_bottom,
@@ -400,6 +405,7 @@ fn on_select_activate(
                     mac_anchor,
                 },
                 surface_node(SurfaceKind::Popover, panel),
+                ax_node(accesskit::Role::ListBox, label),
             ))
             .with_children(|menu| {
                 for (index, label) in options.into_iter().enumerate() {
@@ -424,7 +430,7 @@ fn on_select_activate(
                         Hovered::default(),
                         TabIndex(0),
                         FocusRing::inset(),
-                        ax_button(&label),
+                        ax_option(&label, is_sel),
                         BackgroundColor::default(),
                     ));
                     let row_id = row_cmd.id();
@@ -439,19 +445,22 @@ fn on_select_activate(
                             ..default()
                         })
                         .with_children(|slot| {
-                            if is_sel {
-                                slot.spawn((
-                                    SelectOptionInk {
-                                        row: row_id,
-                                        is_check: true,
-                                    },
-                                    icon_node(
-                                        Icon::Check,
-                                        if mac { 12.0 } else { EM_SMALL },
-                                        TokenColor::Accent,
-                                    ),
-                                ));
-                            }
+                            slot.spawn((
+                                SelectOptionInk {
+                                    row: row_id,
+                                    is_check: true,
+                                },
+                                icon_node(
+                                    Icon::Check,
+                                    if mac { 12.0 } else { EM_SMALL },
+                                    TokenColor::Accent,
+                                ),
+                                if is_sel {
+                                    Visibility::Inherited
+                                } else {
+                                    Visibility::Hidden
+                                },
+                            ));
                         });
                         let mut title = row.spawn((
                             SelectOptionInk {
@@ -655,6 +664,51 @@ fn on_select_option_activate(
         if p.0 == row.select {
             commands.entity(pe).despawn();
         }
+    }
+}
+
+// Bevy's AccessKit bridge uses the entity bits as the exported NodeId.
+fn sync_select_popup_accessibility(
+    panels: Query<(Entity, &SelectPopupPanel)>,
+    mut triggers: Query<(Entity, &UiSelectState, &mut AccessibilityNode), Without<SelectOptionRow>>,
+    mut rows: Query<(&SelectOptionRow, &mut AccessibilityNode), Without<UiSelectState>>,
+    mut inks: Query<(&SelectOptionInk, &mut Visibility)>,
+) {
+    for (entity, state, mut ax) in &mut triggers {
+        if state.open
+            && let Some((panel, _)) = panels.iter().find(|(_, panel)| panel.select == entity)
+        {
+            let target = [accesskit::NodeId(panel.to_bits())];
+            if ax.controls() != target {
+                ax.set_controls(target);
+            }
+            continue;
+        }
+        if !ax.controls().is_empty() {
+            ax.clear_controls();
+        }
+    }
+    for (row, mut ax) in &mut rows {
+        let selected = triggers
+            .get(row.select)
+            .is_ok_and(|(_, state, _)| state.selected == row.index);
+        if ax.is_selected() != Some(selected) {
+            ax.set_selected(selected);
+        }
+    }
+    for (ink, mut visibility) in &mut inks {
+        if !ink.is_check {
+            continue;
+        }
+        let selected = rows
+            .get(ink.row)
+            .is_ok_and(|(_, ax)| ax.is_selected() == Some(true));
+        let desired = if selected {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        visibility.set_if_neq(desired);
     }
 }
 
