@@ -2810,18 +2810,37 @@ fn tab_strip_has_one_tab_stop_at_the_selected_tab() {
 
 #[test]
 fn tab_and_shift_tab_move_focus_between_controls_in_a_plain_root() {
+    check_tab_order(false);
+}
+
+#[test]
+fn tab_and_shift_tab_reach_ui_under_a_scene_entity() {
+    check_tab_order(true);
+}
+
+fn check_tab_order(nested: bool) {
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};
 
     // The primary window exists before startup, as it does in a real app, so Tab is wired to it.
     let mut app = TestUiApp::with_primary_window();
     // A plain root with no TabGroup of its own: the kit must group it so Tab reaches its controls.
-    let (first, second, third) = app.spawn_ui(|p| {
+    let mut controls = None;
+    let world = app.world_mut();
+    let parent = nested.then(|| world.spawn_empty().id());
+    let mut commands = world.commands();
+    let mut root = commands.spawn(Node::default());
+    if let Some(parent) = parent {
+        root.insert(ChildOf(parent));
+    }
+    root.with_children(|p| {
         let a = UiButton::secondary("First").spawn_in(p);
         let b = UiButton::secondary("Second").spawn_in(p);
         let c = UiButton::secondary("Third").spawn_in(p);
-        (a, b, c)
+        controls = Some((a, b, c));
     });
+    world.flush();
+    let (first, second, third) = controls.unwrap();
     app.tick_n(2);
 
     let press = |app: &mut TestUiApp, key_code: KeyCode, shift: bool| {

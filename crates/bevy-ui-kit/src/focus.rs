@@ -228,14 +228,21 @@ fn first_focusable_descendant(
     None
 }
 
-/// Tab navigation only visits `TabIndex` entities inside a `TabGroup`. Give every top-level UI root
-/// without one a `TabGroup`, so Tab and Shift-Tab reach the controls under it in any app.
+/// Group new UI roots, including roots mounted under non-UI scene entities.
+/// An ancestor UI root or explicit tab group already owns traversal through that subtree.
 fn group_top_level_ui_roots(
     mut commands: Commands,
-    roots: Query<Entity, (Added<Node>, Without<ChildOf>, Without<TabGroup>)>,
+    roots: Query<Entity, (Added<Node>, Without<TabGroup>)>,
+    parents: Query<&ChildOf>,
+    scopes: Query<(), Or<(With<Node>, With<TabGroup>)>>,
 ) {
     for root in &roots {
-        commands.entity(root).insert(TabGroup::new(0));
+        if !parents
+            .iter_ancestors(root)
+            .any(|ancestor| scopes.contains(ancestor))
+        {
+            commands.entity(root).insert(TabGroup::new(0));
+        }
     }
 }
 
