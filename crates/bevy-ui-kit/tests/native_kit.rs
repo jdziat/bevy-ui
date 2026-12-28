@@ -2812,7 +2812,7 @@ fn tree_mounted_with_a_hidden_selection_keeps_focus_and_selection() {
 }
 
 #[test]
-fn tree_caret_click_toggles_the_branch_without_selecting_it() {
+fn tree_caret_click_toggles_the_branch_and_selects_its_row() {
     use bevy::a11y::AccessibilityNode;
     let mut app = TestUiApp::with_primary_window();
     let tree = app.spawn_ui(|p| {
