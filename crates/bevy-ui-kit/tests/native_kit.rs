@@ -2024,6 +2024,80 @@ fn open_select_popup_root_is_modal_for_assistive_technology() {
     );
 }
 
+/// Every accessible node below an overlay root must sit under an accessible parent, or Bevy
+/// attaches it to the window and VoiceOver loses the overlay's group.
+fn orphaned_accessible_nodes(app: &TestUiApp, root: Entity) -> Vec<Entity> {
+    let mut orphans = Vec::new();
+    let mut stack = vec![root];
+    while let Some(entity) = stack.pop() {
+        if let Some(children) = app.world().get::<Children>(entity) {
+            for child in children.iter() {
+                if app
+                    .world()
+                    .get::<bevy::a11y::AccessibilityNode>(child)
+                    .is_some()
+                    && app
+                        .world()
+                        .get::<bevy::a11y::AccessibilityNode>(entity)
+                        .is_none()
+                {
+                    orphans.push(child);
+                }
+                stack.push(child);
+            }
+        }
+    }
+    orphans
+}
+
+#[test]
+fn overlay_bodies_have_no_orphaned_accessible_nodes() {
+    let mut app = TestUiApp::with_primary_window();
+    let dialog = UiDialog::new("Delete file?", "This cannot be undone.")
+        .spawn_overlay(&mut app.world_mut().commands(), None);
+    let sheet =
+        UiSheet::new("Appearance").spawn_overlay(&mut app.world_mut().commands(), None, |b| {
+            UiButton::secondary("Sheet action").spawn_in(b);
+        });
+    let palette = {
+        let entries = vec![PaletteEntry::new(
+            Icon::Gear,
+            "Open file",
+            "Open the file",
+            "Cmd O",
+        )];
+        let mut focus = InputFocus(None);
+        let mut fv = InputFocusVisible::default();
+        UiPalette::new(entries).spawn_overlay(&mut app.world_mut().commands(), &mut focus, &mut fv)
+    };
+    let keysheet = UiKeySheet::new(bevy_ui_core::keys::command_keys())
+        .title("Shortcuts")
+        .spawn_overlay(&mut app.world_mut().commands(), None);
+    app.world_mut().flush();
+    app.tick_n(3);
+    for (name, root) in [
+        ("dialog", dialog),
+        ("sheet", sheet),
+        ("palette", palette),
+        ("keysheet", keysheet),
+    ] {
+        let orphans = orphaned_accessible_nodes(&app, root);
+        let labels: Vec<String> = orphans
+            .iter()
+            .map(|&e| {
+                app.world()
+                    .get::<bevy::a11y::AccessibilityNode>(e)
+                    .and_then(|n| n.label().map(str::to_string))
+                    .unwrap_or_else(|| format!("{e:?}"))
+            })
+            .collect();
+        assert!(
+            orphans.is_empty(),
+            "{name}: accessible node(s) attach to the window instead of their container: {labels:?}"
+        );
+    }
+}
+
 #[test]
 fn escape_dismisses_a_popover_opened_from_a_sheet_before_the_sheet() {
     use bevy::input::{

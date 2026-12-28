@@ -151,17 +151,21 @@ impl UiPalette {
 
         root_cmd.with_children(|scrim| {
             scrim
-                .spawn(surface_node(
-                    SurfaceKind::Popover,
-                    Node {
-                        width: Val::Px(WIDTH),
-                        max_width: Val::Percent(92.0_f32),
-                        padding: UiRect::all(Val::Px(12.0_f32)),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(8.0_f32),
-                        border: UiRect::all(Val::Px(1.0_f32)),
-                        ..default()
-                    },
+                .spawn((
+                    surface_node(
+                        SurfaceKind::Popover,
+                        Node {
+                            width: Val::Px(WIDTH),
+                            max_width: Val::Percent(92.0_f32),
+                            padding: UiRect::all(Val::Px(12.0_f32)),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(8.0_f32),
+                            border: UiRect::all(Val::Px(1.0_f32)),
+                            ..default()
+                        },
+                    ),
+                    // Bevy attaches an accessible child to its parent only when the parent is also accessible.
+                    crate::a11y::ax_node(accesskit::Role::GenericContainer, ""),
                 ))
                 .with_children(|panel| {
                     input_entity = UiTextField::new("Search commands")
@@ -176,14 +180,18 @@ impl UiPalette {
                     UiDivider::horizontal().spawn_in(panel);
 
                     list_entity = panel
-                        .spawn(Node {
-                            width: Val::Percent(100.0_f32),
-                            max_height: Val::Px(320.0_f32),
-                            flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(4.0_f32),
-                            overflow: Overflow::clip(),
-                            ..default()
-                        })
+                        .spawn((
+                            Node {
+                                width: Val::Percent(100.0_f32),
+                                max_height: Val::Px(320.0_f32),
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(4.0_f32),
+                                overflow: Overflow::clip(),
+                                ..default()
+                            },
+                            // Bevy attaches an accessible child to its parent only when the parent is also accessible.
+                            crate::a11y::ax_node(accesskit::Role::GenericContainer, ""),
+                        ))
                         .id();
                 });
         });

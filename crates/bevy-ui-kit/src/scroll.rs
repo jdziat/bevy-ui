@@ -86,6 +86,8 @@ impl UiScrollArea {
                 horizontal: self.horizontal,
                 fade_remaining: 0.0_f32,
             },
+            // Bevy attaches an accessible child to its parent only when the parent is also accessible.
+            crate::a11y::ax_node(accesskit::Role::GenericContainer, ""),
         ));
         let scroll_entity = cmd.id();
         let horizontal = self.horizontal;
