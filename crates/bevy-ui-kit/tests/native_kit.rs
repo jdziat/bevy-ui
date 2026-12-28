@@ -2014,6 +2014,8 @@ fn select_popup_takes_focus_and_arrows_move_between_options() {
     use bevy::input::keyboard::{Key, KeyboardInput};
 
     let mut app = TestUiApp::with_primary_window();
+    app.set_theme(theme_for(Skin::MacOs, Theme::Dark));
+    let accent = rgb(app.world().resource::<UiTheme>().tokens().accent);
     let select_e =
         app.spawn_ui(|p| UiSelect::new("Theme", ["Dark", "Light", "System"], 1).spawn_in(p));
     app.tick_n(2);
@@ -2039,10 +2041,27 @@ fn select_popup_takes_focus_and_arrows_move_between_options() {
         &[accesskit::NodeId(panel.to_bits())]
     );
     assert_eq!(ax(&app, light).is_selected(), Some(true));
+    assert_eq!(app.world().get::<BackgroundColor>(light).unwrap().0, accent);
+    assert!(
+        app.world()
+            .get::<bevy_ui_kit::focus::FocusRing>(light)
+            .is_none()
+    );
     assert_eq!(
         app.world().resource::<InputFocus>().0,
         Some(light),
         "opening the select focuses its selected option"
+    );
+
+    let dark = app.find_a11y(Role::ListBoxOption, "Dark").unwrap();
+    app.world_mut()
+        .entity_mut(dark)
+        .insert(bevy::picking::hover::Hovered(true));
+    app.tick();
+    assert_eq!(app.world().get::<BackgroundColor>(dark).unwrap().0, accent);
+    assert_eq!(
+        app.world().get::<BackgroundColor>(light).unwrap().0,
+        Color::NONE
     );
 
     app.world_mut().write_message(KeyboardInput {
@@ -2065,8 +2084,19 @@ fn select_popup_takes_focus_and_arrows_move_between_options() {
     );
     assert_eq!(ax(&app, light).is_selected(), Some(true));
     assert_eq!(ax(&app, system).is_selected(), Some(false));
+    assert_eq!(
+        app.world().get::<BackgroundColor>(system).unwrap().0,
+        accent
+    );
+    assert_eq!(
+        app.world().get::<BackgroundColor>(light).unwrap().0,
+        Color::NONE
+    );
 
-    let dark = app.find_a11y(Role::ListBoxOption, "Dark").unwrap();
+    assert_eq!(
+        app.world().get::<BackgroundColor>(dark).unwrap().0,
+        Color::NONE
+    );
     app.world_mut()
         .get_mut::<UiSelectState>(select_e)
         .unwrap()

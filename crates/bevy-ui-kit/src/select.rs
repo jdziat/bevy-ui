@@ -200,7 +200,9 @@ impl Plugin for SelectPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    sync_select_visuals.before(crate::theme::ThemeSyncSet),
+                    sync_select_visuals
+                        .after(focus_opened_select_popup)
+                        .before(crate::theme::ThemeSyncSet),
                     clamp_select_popups.after(bevy::ui::UiSystems::Layout),
                     sync_select_popup_accessibility
                         .before(bevy::a11y::AccessibilitySystems::Update),
@@ -452,10 +454,12 @@ fn on_select_activate(
                         SelectOptionRow { select, index },
                         Hovered::default(),
                         TabIndex(0),
-                        FocusRing::inset(),
                         ax_option(&label, is_sel),
                         BackgroundColor::default(),
                     ));
+                    if !mac {
+                        row_cmd.insert(FocusRing::inset());
+                    }
                     let row_id = row_cmd.id();
                     row_cmd.with_children(|row| {
                         // Dedicated left checkmark column (authentic macOS NSPopUpButton / NSMenu).
@@ -842,6 +846,8 @@ type SelectTriggerQuery<'a> = (
 fn sync_select_visuals(
     theme: Res<UiTheme>,
     window_active: Option<Res<UiWindowActive>>,
+    focus: Res<InputFocus>,
+    mut pointer_highlight: Local<(Option<Entity>, bool)>,
     mut selects: Query<
         SelectTriggerQuery<'_>,
         (Without<SelectChevronBadge>, Without<SelectOptionRow>),
@@ -852,7 +858,7 @@ fn sync_select_visuals(
     >,
     mut chevron_icons: Query<(Ref<SelectChevronIcon>, &mut TextRole), Without<SelectOptionInk>>,
     mut labels: Query<(&SelectLabel, &mut Text)>,
-    mut rows: Query<(Ref<Hovered>, &mut BackgroundColor), SelectRowFilter>,
+    mut rows: Query<(Entity, &Hovered, &mut BackgroundColor), SelectRowFilter>,
     mut row_inks: Query<(Ref<SelectOptionInk>, &mut TextRole), Without<SelectChevronIcon>>,
 ) {
     let theme_changed = theme.is_changed();
@@ -1075,28 +1081,38 @@ fn sync_select_visuals(
             text.0 = val.clone();
         }
     }
-    for (hovered, mut bg) in &mut rows {
-        if !theme_changed && !hovered.is_changed() {
-            continue;
-        }
-        bg.0 = if hovered.get() {
-            if t.is_macos_family() {
-                rgb(t.accent)
-            } else {
-                rgb(t.hover)
-            }
+    let hovered_row = rows
+        .iter()
+        .find(|(_, hovered, _)| hovered.get())
+        .map(|(e, _, _)| e);
+    if pointer_highlight.0 != hovered_row {
+        *pointer_highlight = (hovered_row, hovered_row.is_some());
+    }
+    if focus.is_changed() {
+        pointer_highlight.1 = false;
+    }
+    let highlighted = if pointer_highlight.1 {
+        hovered_row
+    } else {
+        focus.get().filter(|e| rows.contains(*e)).or(hovered_row)
+    };
+    for (entity, hovered, mut bg) in &mut rows {
+        let fill = if mac && highlighted == Some(entity) {
+            rgb(t.accent)
+        } else if !mac && hovered.get() {
+            rgb(t.hover)
         } else {
             Color::NONE
         };
+        if bg.0 != fill {
+            bg.0 = fill;
+        }
     }
     for (ink, mut role) in &mut row_inks {
-        let Ok((hovered, _)) = rows.get(ink.row) else {
-            continue;
-        };
-        if !theme_changed && !hovered.is_changed() && !ink.is_changed() {
+        if !rows.contains(ink.row) {
             continue;
         }
-        let want = if hovered.get() && t.is_macos_family() {
+        let want = if mac && highlighted == Some(ink.row) {
             TokenColor::OnAccent
         } else if ink.is_check {
             if t.is_macos_family() {
