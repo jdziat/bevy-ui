@@ -606,6 +606,18 @@ type ChromeControlHoverQuery<'a> = (
     Option<&'a Children>,
 );
 
+/// The traffic-light cluster a glyph belongs to: its nearest ancestor that is a cluster.
+fn cluster_of(entity: Entity, parents: &Query<&ChildOf>) -> Option<Entity> {
+    let mut cur = entity;
+    while let Ok(parent) = parents.get(cur) {
+        cur = parent.parent();
+        if parents.get(cur).is_err() {
+            return Some(cur);
+        }
+    }
+    None
+}
+
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_chrome_control_hover(
     theme: Res<UiTheme>,
@@ -613,9 +625,10 @@ fn sync_chrome_control_hover(
     primary: Query<&Window, With<PrimaryWindow>>,
     mut last_active: Local<Option<bool>>,
     clusters: Query<Ref<Hovered>, With<TrafficLightCluster>>,
+    parents: Query<&ChildOf>,
     mut q: Query<ChromeControlHoverQuery<'_>, Without<TrafficLightDisc>>,
     mut discs: Query<(&TrafficLightDisc, &mut BackgroundColor, &mut BorderColor)>,
-    mut glyphs: Query<&mut Visibility, With<TrafficLightGlyph>>,
+    mut glyphs: Query<(Entity, &mut Visibility), With<TrafficLightGlyph>>,
     mut max_squares: Query<(Ref<CaptionMaxSquare>, &mut BorderColor), Without<TrafficLightDisc>>,
     mut icon_colors: Query<&mut TextColor>,
 ) {
@@ -665,16 +678,22 @@ fn sync_chrome_control_hover(
             };
             *border = BorderColor::all(disc_border);
         }
-        let glyph_vis = if is_active && cluster_hovered {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        for mut vis in &mut glyphs {
+        // A glyph shows only while its own cluster is hovered, so hovering one cluster does not reveal the
+        // glyphs of the others.
+        for (glyph, mut vis) in &mut glyphs {
+            let hovered = cluster_of(glyph, &parents)
+                .and_then(|cluster| clusters.get(cluster).ok())
+                .is_some_and(|h| h.get());
+            let glyph_vis = if is_active && hovered {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
             if *vis != glyph_vis {
                 *vis = glyph_vis;
             }
         }
+        let _ = cluster_hovered;
         return;
     }
     for (ctrl, hovered, mut bg, children) in &mut q {
@@ -734,6 +753,58 @@ mod tests {
         assert_eq!(MAC_LIGHT_HIT - MAC_LIGHT_DIAMETER, 12.0);
         let (room, _) = controls_room(&bevy_ui_core::skin::Skin::MacOs.metrics(), 1.0);
         assert!(room >= left + 3.0 * MAC_LIGHT_HIT);
+    }
+
+    #[test]
+    fn hovering_one_traffic_light_cluster_does_not_reveal_the_others() {
+        let mut app = App::new();
+        app.init_resource::<UiTheme>()
+            .insert_resource(UiWindowActive(true))
+            .add_systems(Update, sync_chrome_control_hover);
+        app.world_mut().resource_mut::<UiTheme>().look.metrics =
+            bevy_ui_core::skin::Skin::MacOs.metrics();
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+
+        // Two clusters, each with one disc and one glyph beneath the disc.
+        let mut clusters = Vec::new();
+        for _ in 0..2 {
+            let cluster = app
+                .world_mut()
+                .spawn((TrafficLightCluster, Hovered::default()))
+                .id();
+            let disc = app
+                .world_mut()
+                .spawn((
+                    ChildOf(cluster),
+                    TrafficLightDisc(Control::Close),
+                    BackgroundColor::default(),
+                    BorderColor::default(),
+                ))
+                .id();
+            let glyph = app
+                .world_mut()
+                .spawn((ChildOf(disc), TrafficLightGlyph, Visibility::Hidden))
+                .id();
+            clusters.push((cluster, glyph));
+        }
+        app.update();
+
+        // Hover the first cluster only.
+        app.world_mut()
+            .entity_mut(clusters[0].0)
+            .insert(Hovered(true));
+        app.update();
+
+        assert_eq!(
+            *app.world().get::<Visibility>(clusters[0].1).unwrap(),
+            Visibility::Inherited,
+            "the hovered cluster's glyph shows"
+        );
+        assert_eq!(
+            *app.world().get::<Visibility>(clusters[1].1).unwrap(),
+            Visibility::Hidden,
+            "the other cluster's glyph stays hidden"
+        );
     }
 
     #[test]
