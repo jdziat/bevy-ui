@@ -3861,6 +3861,11 @@ fn macos_select_popup_aligns_selected_row_and_clamps_to_viewport() {
         // Dark macOS popovers cast a shallow shadow (elevation 0.6); the test runs in the dark theme.
         assert_eq!(shadow.y_offset, Val::Px(5.0 * 0.6));
         assert_eq!(shadow.blur_radius, Val::Px(18.0 * 0.6));
+        // The dark macOS menu fill sits close to the window colour, as in AppKit.
+        assert_eq!(
+            app.world().get::<BackgroundColor>(panel).unwrap().0,
+            Color::srgb_u8(0x24, 0x28, 0x2C)
+        );
         for &e in app.world().get::<Children>(panel).unwrap() {
             let row_node = app.world().get::<Node>(e).unwrap();
             assert_eq!(row_node.min_height, Val::Px(24.0));

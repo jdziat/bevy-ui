@@ -1033,7 +1033,13 @@ fn sync_surface_styles(theme: Res<UiTheme>, mut q: Query<SurfaceQueryItem<'_>>) 
                 }
             }
             SurfaceKind::Popover => {
-                bg.0 = rgb(t.card);
+                // A dark macOS menu sits almost on the window colour, so its fill is darker than
+                // the card token, which reads as a lifted card once the display lifts it.
+                bg.0 = if t.is_macos_family() && matches!(t.scheme, Scheme::Dark) {
+                    Color::srgb_u8(0x24, 0x28, 0x2C)
+                } else {
+                    rgb(t.card)
+                };
                 *border = BorderColor::all(if t.is_macos_family() {
                     match t.scheme {
                         Scheme::Dark => Color::srgba(1.0_f32, 1.0_f32, 1.0_f32, 0.14_f32),
