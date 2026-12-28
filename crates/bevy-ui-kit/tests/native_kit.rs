@@ -1910,6 +1910,48 @@ fn selected_nav_row_reports_selected_to_accessibility() {
 }
 
 #[test]
+fn escape_dismisses_the_dropdown_before_its_sheet() {
+    use bevy::input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    };
+    use bevy::ui::GlobalZIndex;
+    use bevy_ui_kit::focus::FocusTrap;
+
+    let mut app = TestUiApp::with_primary_window();
+    let mut trigger = None;
+    let sheet =
+        UiSheet::new("Appearance").spawn_overlay(&mut app.world_mut().commands(), None, |body| {
+            trigger = Some(UiSelect::new("Theme", ["Light", "Dark"], 0).spawn_in(body));
+        });
+    app.world_mut().flush();
+    app.tick();
+    let trigger = trigger.unwrap();
+    app.activate(trigger);
+    let option = app.find_a11y(Role::ListBoxOption, "Light").unwrap();
+    let panel = app.world().get::<ChildOf>(option).unwrap().parent();
+    let popup = app.world().get::<ChildOf>(panel).unwrap().parent();
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Escape,
+        logical_key: Key::Escape,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    let popup_z = app.world().get::<GlobalZIndex>(popup).unwrap().0;
+    let sheet_z = app.world().get::<GlobalZIndex>(sheet).unwrap().0;
+    app.tick();
+    assert!(
+        app.world().get_entity(popup).is_err(),
+        "Escape closes the dropdown first"
+    );
+    assert!(app.world().get::<FocusTrap>(sheet).is_some());
+    assert_eq!(app.world().resource::<InputFocus>().0, Some(trigger));
+    assert!(popup_z > sheet_z, "the dropdown renders above its sheet");
+}
+
+#[test]
 fn tab_stays_inside_each_modal_overlay() {
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};

@@ -268,6 +268,7 @@ fn on_select_activate(
     )>,
     popups: Query<(Entity, &SelectPopup)>,
     targets: Query<(&ComputedUiTargetCamera, &ComputedUiRenderTargetInfo)>,
+    layers: (Query<&ChildOf>, Query<&GlobalZIndex>),
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<UiScale>>,
     theme: Res<UiTheme>,
@@ -368,7 +369,12 @@ fn on_select_activate(
         (anchor_left, anchor_bottom)
     };
 
-    // Spawn root-level portal overlay so ancestor Overflow::clip() (e.g. UiSettingsGroup) never clips it.
+    // The root-level portal escapes ancestor clipping, but must still stack above its owner.
+    let (parents, z_indices) = &layers;
+    let popup_z = std::iter::once(select)
+        .chain(parents.iter_ancestors(select))
+        .filter_map(|entity| z_indices.get(entity).ok())
+        .fold(240, |z, parent| z.max(parent.0.saturating_add(1)));
     let mut overlay = commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -378,7 +384,7 @@ fn on_select_activate(
             height: Val::Percent(100.0_f32),
             ..default()
         },
-        GlobalZIndex(240),
+        GlobalZIndex(popup_z),
         SelectPopup(select),
         FocusTrap::modal(Some(select)),
         TabGroup::modal(),
