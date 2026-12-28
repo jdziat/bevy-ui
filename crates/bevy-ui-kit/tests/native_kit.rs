@@ -3858,8 +3858,9 @@ fn macos_select_popup_aligns_selected_row_and_clamps_to_viewport() {
             bevy::ui::BorderRadius::all(Val::Px(11.0))
         );
         let shadow = &app.world().get::<BoxShadow>(panel).unwrap().0[0];
-        assert_eq!(shadow.y_offset, Val::Px(7.25));
-        assert_eq!(shadow.blur_radius, Val::Px(18.0 * 1.45));
+        // Dark macOS popovers cast a shallow shadow (elevation 0.6); the test runs in the dark theme.
+        assert_eq!(shadow.y_offset, Val::Px(5.0 * 0.6));
+        assert_eq!(shadow.blur_radius, Val::Px(18.0 * 0.6));
         for &e in app.world().get::<Children>(panel).unwrap() {
             let row_node = app.world().get::<Node>(e).unwrap();
             assert_eq!(row_node.min_height, Val::Px(24.0));

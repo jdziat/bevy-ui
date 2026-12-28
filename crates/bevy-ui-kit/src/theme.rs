@@ -1055,12 +1055,14 @@ fn sync_surface_styles(theme: Res<UiTheme>, mut q: Query<SurfaceQueryItem<'_>>) 
                 };
                 node.border_radius = BorderRadius::all(Val::Px(r));
                 if let Some(mut s) = shadow {
+                    // AppKit's dark menu casts almost no shadow over a near-window-coloured
+                    // material, so a dark macOS popover lifts less than a light one.
                     *s = panel_shadow(
                         t,
-                        if t.is_macos_family() {
-                            1.45_f32
-                        } else {
-                            1.25_f32
+                        match (t.is_macos_family(), t.scheme) {
+                            (true, Scheme::Dark) => 0.6_f32,
+                            (true, Scheme::Light) => 1.45_f32,
+                            _ => 1.25_f32,
                         },
                     );
                 }
