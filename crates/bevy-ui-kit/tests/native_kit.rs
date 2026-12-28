@@ -2008,6 +2008,23 @@ fn overlay_roots_are_marked_modal_for_assistive_technology() {
 }
 
 #[test]
+fn open_select_popup_root_is_modal_for_assistive_technology() {
+    let mut app = TestUiApp::with_primary_window();
+    let trigger = app.spawn_ui(|p| UiSelect::new("Theme", ["Light", "Dark"], 0).spawn_in(p));
+    app.activate(trigger);
+    let option = app.find_a11y(Role::ListBoxOption, "Light").expect("option");
+    let panel = app.world().get::<ChildOf>(option).unwrap().parent();
+    let popup = app.world().get::<ChildOf>(panel).unwrap().parent();
+    assert!(
+        app.world()
+            .get::<bevy::a11y::AccessibilityNode>(popup)
+            .unwrap()
+            .is_modal(),
+        "an open dropdown is modal, so the content behind it is excluded"
+    );
+}
+
+#[test]
 fn escape_dismisses_a_popover_opened_from_a_sheet_before_the_sheet() {
     use bevy::input::{
         ButtonState,

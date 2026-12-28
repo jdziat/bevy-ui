@@ -388,6 +388,7 @@ fn on_select_activate(
         SelectPopup(select),
         FocusTrap::modal(Some(select)),
         TabGroup::modal(),
+        crate::a11y::ax_modal(accesskit::Role::GenericContainer, ""),
     ));
     if let Some(camera) = target.and_then(|(camera, _)| camera.get()) {
         overlay.insert(UiTargetCamera(camera));
