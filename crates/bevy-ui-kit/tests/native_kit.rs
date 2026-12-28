@@ -2136,6 +2136,68 @@ fn overlay_bodies_have_no_orphaned_accessible_nodes() {
 }
 
 #[test]
+fn escape_closes_a_popover_owned_by_a_popover_before_its_owner() {
+    use bevy::input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    };
+    use bevy::ui::GlobalZIndex;
+
+    let mut app = TestUiApp::with_primary_window();
+    let mut sheet_button = None;
+    let sheet =
+        UiSheet::new("Appearance").spawn_overlay(&mut app.world_mut().commands(), None, |body| {
+            sheet_button = Some(UiButton::secondary("Open first").spawn_in(body));
+        });
+    app.world_mut().flush();
+    app.tick_n(2);
+    let first_button = {
+        let mut out = None;
+        let mut cmds = app.world_mut().commands();
+        let first = UiPopover::at(100.0_f32, 100.0_f32)
+            .owned_by(sheet_button.unwrap())
+            .spawn_overlay(&mut cmds, |b| {
+                out = Some(UiButton::secondary("Open second").spawn_in(b));
+            });
+        (first, out.unwrap())
+    };
+    let (first, second_button) = first_button;
+    app.world_mut().flush();
+    app.tick_n(2);
+    let second = UiPopover::at(140.0_f32, 140.0_f32)
+        .owned_by(second_button)
+        .spawn_overlay(&mut app.world_mut().commands(), |_| {});
+    app.world_mut().flush();
+    app.tick_n(2);
+    assert!(
+        app.world().get::<GlobalZIndex>(second).unwrap().0
+            > app.world().get::<GlobalZIndex>(first).unwrap().0,
+        "the second popover renders above the first"
+    );
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Escape,
+        logical_key: Key::Escape,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.tick();
+    assert!(
+        app.world().get_entity(second).is_err(),
+        "Escape closes the innermost popover"
+    );
+    assert!(
+        app.world().get_entity(first).is_ok(),
+        "the outer popover stays open"
+    );
+    assert!(
+        app.world().get_entity(sheet).is_ok(),
+        "the sheet stays open"
+    );
+}
+
+#[test]
 fn escape_dismisses_a_popover_opened_from_a_sheet_before_the_sheet() {
     use bevy::input::{
         ButtonState,

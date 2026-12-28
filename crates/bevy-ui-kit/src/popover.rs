@@ -17,22 +17,33 @@ pub(crate) const MAC_MENU_ROW_HEIGHT: f32 = 24.0;
 /// Inset from the outer edge to the item highlight, including the 1 pt border.
 pub(crate) const MAC_MENU_INSET: f32 = 4.0;
 
-/// Keep each owned popover one layer above its owner, so Escape and rendering agree.
+/// Keep each owned popover one layer above its owner, so Escape and rendering agree. An owner can be
+/// a popover too, so the layers are resolved until none changes, which covers any nesting depth.
 fn stack_popovers_above_owners(
-    mut popovers: Query<(&PopoverOwner, &mut GlobalZIndex)>,
+    mut layers: Query<(Entity, Option<&PopoverOwner>, &mut GlobalZIndex)>,
     parents: Query<&ChildOf>,
-    layers: Query<&GlobalZIndex, Without<PopoverOwner>>,
 ) {
-    for (owner, mut z) in &mut popovers {
-        let owner_z = std::iter::once(owner.0)
-            .chain(parents.iter_ancestors(owner.0))
-            .filter_map(|entity| layers.get(entity).ok())
-            .map(|layer| layer.0)
-            .max();
-        if let Some(owner_z) = owner_z
-            && z.0 <= owner_z
-        {
-            z.0 = owner_z.saturating_add(1);
+    for _ in 0..layers.iter().count().max(1) {
+        let current: std::collections::HashMap<Entity, i32> =
+            layers.iter().map(|(e, _, z)| (e, z.0)).collect();
+        let updates: Vec<(Entity, i32)> = layers
+            .iter()
+            .filter_map(|(entity, owner, z)| {
+                let owner = owner?;
+                let owner_z = std::iter::once(owner.0)
+                    .chain(parents.iter_ancestors(owner.0))
+                    .filter_map(|e| current.get(&e).copied())
+                    .max()?;
+                (z.0 <= owner_z).then_some((entity, owner_z.saturating_add(1)))
+            })
+            .collect();
+        if updates.is_empty() {
+            break;
+        }
+        for (entity, z) in updates {
+            if let Ok((_, _, mut layer)) = layers.get_mut(entity) {
+                layer.0 = z;
+            }
         }
     }
 }
