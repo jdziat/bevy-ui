@@ -380,6 +380,8 @@ impl UiTable {
                                 flex_basis: Val::Px(0.0_f32),
                                 ..default()
                             },
+                            // Bevy attaches an accessible child to its parent only when the parent is also accessible.
+                            ax_node(accesskit::Role::GenericContainer, ""),
                             children![(
                                 Text::new(text),
                                 TextFont::default(),

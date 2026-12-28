@@ -1950,6 +1950,43 @@ fn popover_body_controls_are_parented_to_an_accessible_container() {
 }
 
 #[test]
+fn tab_and_table_cells_are_parented_to_accessible_containers() {
+    let mut app = TestUiApp::with_primary_window();
+    app.spawn_ui(|p| {
+        UiTabStrip::new(
+            "Sessions",
+            vec![TabItem::new(1, "Chat 1"), TabItem::new(2, "Chat 2")],
+            Some(1),
+        )
+        .spawn_in(p);
+        UiTable::new(
+            "Models",
+            vec![TableColumn::new("Name", 1.0_f32)],
+            vec![vec!["Llama 3".into()]],
+            Some(0),
+        )
+        .spawn_in(p);
+    });
+    app.tick_n(3);
+    let tab = app.find_a11y(Role::Tab, "Chat 2").expect("tab");
+    let tab_parent = app.world().get::<ChildOf>(tab).unwrap().parent();
+    assert!(
+        app.world()
+            .get::<bevy::a11y::AccessibilityNode>(tab_parent)
+            .is_some(),
+        "a tab's parent is accessible, so it stays in the tab list"
+    );
+    let cell = app.find_a11y(Role::Label, "Llama 3").expect("table cell");
+    let cell_parent = app.world().get::<ChildOf>(cell).unwrap().parent();
+    assert!(
+        app.world()
+            .get::<bevy::a11y::AccessibilityNode>(cell_parent)
+            .is_some(),
+        "a table cell's parent is accessible, so it stays in the table row"
+    );
+}
+
+#[test]
 fn escape_dismisses_a_popover_opened_from_a_sheet_before_the_sheet() {
     use bevy::input::{
         ButtonState,

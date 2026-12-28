@@ -156,13 +156,17 @@ impl UiTabStrip {
         let add_button = self.add_button;
 
         cmd.with_children(|root| {
-            root.spawn(Node {
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Stretch,
-                column_gap: Val::Px(4.0_f32),
-                overflow: Overflow::clip(),
-                ..default()
-            })
+            root.spawn((
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Stretch,
+                    column_gap: Val::Px(4.0_f32),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                // Bevy attaches an accessible child to its parent only when the parent is also accessible.
+                ax_node(accesskit::Role::GenericContainer, ""),
+            ))
             .with_children(|row| {
                 for (index, item) in items.into_iter().enumerate() {
                     let is_active = active == Some(item.id);
