@@ -17,6 +17,26 @@ pub(crate) const MAC_MENU_ROW_HEIGHT: f32 = 24.0;
 /// Inset from the outer edge to the item highlight, including the 1 pt border.
 pub(crate) const MAC_MENU_INSET: f32 = 4.0;
 
+/// Keep each owned popover one layer above its owner, so Escape and rendering agree.
+fn stack_popovers_above_owners(
+    mut popovers: Query<(&PopoverOwner, &mut GlobalZIndex)>,
+    parents: Query<&ChildOf>,
+    layers: Query<&GlobalZIndex, Without<PopoverOwner>>,
+) {
+    for (owner, mut z) in &mut popovers {
+        let owner_z = std::iter::once(owner.0)
+            .chain(parents.iter_ancestors(owner.0))
+            .filter_map(|entity| layers.get(entity).ok())
+            .map(|layer| layer.0)
+            .max();
+        if let Some(owner_z) = owner_z
+            && z.0 <= owner_z
+        {
+            z.0 = owner_z.saturating_add(1);
+        }
+    }
+}
+
 pub(crate) fn style_mac_menu_panel(node: &mut Node) {
     node.padding = UiRect::all(Val::Px(MAC_MENU_INSET - 1.0));
     node.row_gap = Val::ZERO;
@@ -48,7 +68,13 @@ pub struct UiPopover {
     pub left: f32,
     pub top: f32,
     pub width: f32,
+    pub owner: Option<Entity>,
 }
+
+/// The entity that opened a popover. The popover stacks above its owner's overlay layer, so a
+/// popover opened from a sheet takes Escape before the sheet does.
+#[derive(Component, Clone, Copy, Debug)]
+struct PopoverOwner(Entity);
 
 impl UiPopover {
     pub fn at(left: f32, top: f32) -> Self {
@@ -57,7 +83,14 @@ impl UiPopover {
             left,
             top,
             width: 280.0_f32,
+            owner: None,
         }
+    }
+
+    /// Stack this popover above `owner`'s overlay layer.
+    pub fn owned_by(mut self, owner: Entity) -> Self {
+        self.owner = Some(owner);
+        self
     }
 
     pub fn title(mut self, title: impl Into<String>) -> Self {
@@ -95,6 +128,9 @@ impl UiPopover {
                 self.title.as_deref().unwrap_or("Popover"),
             ),
         ));
+        if let Some(owner) = self.owner {
+            root_cmd.insert(PopoverOwner(owner));
+        }
         let root_id = root_cmd.id();
         let title = self.title;
         let left = self.left.max(8.0_f32);
@@ -165,6 +201,10 @@ impl Plugin for PopoverPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_backdrop_click)
             .add_observer(on_popover_escape)
+            .add_systems(
+                Update,
+                stack_popovers_above_owners.before(crate::focus::FocusTrapSet),
+            )
             .add_systems(PostUpdate, clamp_popover_panels.in_set(crate::UiStyleSet));
     }
 }

@@ -1910,6 +1910,55 @@ fn selected_nav_row_reports_selected_to_accessibility() {
 }
 
 #[test]
+fn escape_dismisses_a_popover_opened_from_a_sheet_before_the_sheet() {
+    use bevy::input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    };
+    use bevy::ui::GlobalZIndex;
+    use bevy_ui_kit::focus::FocusTrap;
+
+    let mut app = TestUiApp::with_primary_window();
+    let mut inside = None;
+    let sheet =
+        UiSheet::new("Appearance").spawn_overlay(&mut app.world_mut().commands(), None, |body| {
+            inside = Some(UiButton::secondary("Open popover").spawn_in(body));
+        });
+    app.world_mut().flush();
+    app.tick_n(2);
+    let opener = inside.unwrap();
+    let popover = UiPopover::at(100.0_f32, 100.0_f32)
+        .owned_by(opener)
+        .spawn_overlay(&mut app.world_mut().commands(), |b| {
+            UiButton::secondary("Inside").spawn_in(b);
+        });
+    app.world_mut().flush();
+    app.tick_n(2);
+    assert!(
+        app.world().get::<GlobalZIndex>(popover).unwrap().0
+            > app.world().get::<GlobalZIndex>(sheet).unwrap().0,
+        "a popover renders above the sheet that opened it"
+    );
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Escape,
+        logical_key: Key::Escape,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.tick();
+    assert!(
+        app.world().get_entity(popover).is_err(),
+        "Escape closes the popover first"
+    );
+    assert!(
+        app.world().get::<FocusTrap>(sheet).is_some(),
+        "the sheet stays open"
+    );
+}
+
+#[test]
 fn escape_dismisses_the_dropdown_before_its_sheet() {
     use bevy::input::{
         ButtonState,
