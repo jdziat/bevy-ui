@@ -2478,6 +2478,33 @@ fn tree_arrows_move_focus_between_rows() {
 }
 
 #[test]
+fn custom_row_padding_survives_a_theme_change() {
+    let mut app = TestUiApp::new();
+    app.set_theme(theme_for(Skin::Windows, Theme::Light));
+    let list = app.spawn_ui(|p| {
+        UiList::new(
+            "Items",
+            vec![("Custom".into(), None), ("Default".into(), None)],
+            None,
+        )
+        .spawn_in(p)
+    });
+    let children = app.world().get::<Children>(list).unwrap();
+    let (custom, themed) = (children[0], children[1]);
+    let padding = UiRect::axes(Val::Percent(5.0), Val::Px(13.0));
+    app.world_mut().get_mut::<Node>(custom).unwrap().padding = padding;
+
+    for (skin, expected) in [
+        (Skin::MacOs, UiRect::axes(Val::Px(8.0), Val::Px(2.0))),
+        (Skin::Windows, UiRect::axes(Val::Px(10.0), Val::Px(6.0))),
+    ] {
+        app.set_theme(theme_for(skin, Theme::Light));
+        assert_eq!(app.world().get::<Node>(custom).unwrap().padding, padding);
+        assert_eq!(app.world().get::<Node>(themed).unwrap().padding, expected);
+    }
+}
+
+#[test]
 fn list_has_one_tab_stop_at_the_selected_row() {
     use bevy::input_focus::tab_navigation::TabIndex;
 

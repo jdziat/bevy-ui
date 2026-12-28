@@ -28,7 +28,11 @@ struct SelectableRow {
     index: usize,
 }
 
+#[derive(Component, Default)]
+struct ThemedRowPadding(Option<UiRect>);
+
 #[derive(Component)]
+#[require(ThemedRowPadding)]
 enum ListGeometry {
     List,
     Tree { indent: f32 },
@@ -519,9 +523,12 @@ fn on_list_key(
     }
 }
 
-fn sync_list_geometry(theme: Res<UiTheme>, mut rows: Query<(Ref<ListGeometry>, &mut Node)>) {
+fn sync_list_geometry(
+    theme: Res<UiTheme>,
+    mut rows: Query<(Ref<ListGeometry>, &mut Node, &mut ThemedRowPadding)>,
+) {
     let macos = theme.tokens().is_macos_family();
-    for (kind, mut node) in &mut rows {
+    for (kind, mut node, mut themed_padding) in &mut rows {
         if !theme.is_changed() && !kind.is_added() {
             continue;
         }
@@ -536,20 +543,29 @@ fn sync_list_geometry(theme: Res<UiTheme>, mut rows: Query<(Ref<ListGeometry>, &
         } else {
             portable_height
         });
-        let mut padding = if macos {
-            UiRect::axes(Val::Px(mac::STEP), Val::Px(mac::ROW_PAD_Y))
-        } else {
-            UiRect::axes(Val::Px(portable_x), Val::Px(portable_y))
-        };
+        let mut portable_padding = UiRect::axes(Val::Px(portable_x), Val::Px(portable_y));
+        let mut native_padding = UiRect::axes(Val::Px(mac::STEP), Val::Px(mac::ROW_PAD_Y));
         match *kind {
             ListGeometry::Tree { indent } => {
-                padding.left = Val::Px(indent);
+                portable_padding.left = Val::Px(indent);
+                native_padding.left = Val::Px(indent);
                 node.column_gap = Val::Px(if macos { mac::TIGHT } else { 6.0 });
             }
             ListGeometry::List => node.row_gap = Val::Px(if macos { mac::TIGHT } else { 2.0 }),
             _ => {}
         }
-        node.padding = padding;
+        // Rows spawn with portable defaults. Only replace padding that still
+        // matches the constructor or the last value applied by the theme.
+        let previous = themed_padding.0.unwrap_or(portable_padding);
+        if node.padding == previous {
+            let next = if macos {
+                native_padding
+            } else {
+                portable_padding
+            };
+            node.padding = next;
+            themed_padding.0 = Some(next);
+        }
     }
 }
 
