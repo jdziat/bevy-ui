@@ -161,6 +161,8 @@ impl UiPopover {
                         desired_top: top,
                         desired_width: width,
                     },
+                    // Bevy attaches an accessible child to its parent only when the parent is also accessible.
+                    ax_node(accesskit::Role::GenericContainer, ""),
                     surface_node(
                         SurfaceKind::Popover,
                         Node {

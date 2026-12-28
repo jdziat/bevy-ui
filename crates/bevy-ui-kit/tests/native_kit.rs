@@ -1929,6 +1929,27 @@ fn sheet_close_button_is_parented_to_an_accessible_container() {
 }
 
 #[test]
+fn popover_body_controls_are_parented_to_an_accessible_container() {
+    let mut app = TestUiApp::with_primary_window();
+    let _popover =
+        UiPopover::at(100.0_f32, 100.0_f32).spawn_overlay(&mut app.world_mut().commands(), |b| {
+            UiButton::secondary("Inside").spawn_in(b);
+        });
+    app.world_mut().flush();
+    app.tick_n(2);
+    let inside = app
+        .find_a11y(Role::Button, "Inside")
+        .expect("popover button");
+    let parent = app.world().get::<ChildOf>(inside).unwrap().parent();
+    assert!(
+        app.world()
+            .get::<bevy::a11y::AccessibilityNode>(parent)
+            .is_some(),
+        "the popover button's parent is accessible, so it stays in the popover's group"
+    );
+}
+
+#[test]
 fn escape_dismisses_a_popover_opened_from_a_sheet_before_the_sheet() {
     use bevy::input::{
         ButtonState,
