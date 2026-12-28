@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/bevy-ui-core", "crates/bevy-ui-kit", "crates/bevy-ui-app"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 license = "MIT"

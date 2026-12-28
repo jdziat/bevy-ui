@@ -2,7 +2,11 @@
 #
 #   make            build every example (debug, fast to compile)
 #   make run        run the notes app (a small complete app)
-#   make gallery    run the gallery (every widget, with a live Appearance sheet)
+#   make gallery    run the gallery (every widget + state board, with a live Appearance sheet)
+#   make shell      run the Prowl-style workspace shell
+#   make dataview   run the flagship UiDataView showcase
+#   make settings   run the desktop Preferences window
+#   make changes    run the code review / diff workbench
 #   make hello      run the smallest app
 #   make release    optimised build of the examples, copied to ./dist
 #   make test       unit and integration tests
@@ -12,14 +16,14 @@
 # Force another OS's look to review it from this machine:  make run SKIN=windows   (gnome, kde, windows, macos)
 
 CARGO ?= cargo
-EXAMPLES := hello gallery notes theme
+EXAMPLES := hello gallery notes shell dataview settings changes theme
 SKIN ?=
 
 ifneq ($(SKIN),)
 export BEVY_UI_DESKTOP := $(SKIN)
 endif
 
-.PHONY: all examples run notes gallery hello release test e2e check fmt clean help
+.PHONY: all examples run notes gallery shell dataview settings changes hello release test e2e check fmt clean help
 
 all: examples
 
@@ -36,6 +40,18 @@ run notes: examples
 
 gallery: examples
 	$(CARGO) run -p bevy-ui-app --example gallery
+
+shell: examples
+	$(CARGO) run -p bevy-ui-app --example shell
+
+dataview: examples
+	$(CARGO) run -p bevy-ui-app --example dataview
+
+settings: examples
+	$(CARGO) run -p bevy-ui-app --example settings
+
+changes: examples
+	$(CARGO) run -p bevy-ui-app --example changes
 
 hello: examples
 	$(CARGO) run -p bevy-ui-app --example hello

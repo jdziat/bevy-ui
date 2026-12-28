@@ -129,7 +129,7 @@ pub fn system_accent(os: &OsValues, fallback: Rgb) -> Rgb {
 
 /// The value of `system-accent-fg`: white or black, whichever reaches 4.5:1 on `accent` (the rule of `button::ink_on`).
 pub fn system_accent_fg(accent: Rgb) -> Rgb {
-    bevy_ui_kit::button::ink_on(accent)
+    bevy_ui_kit::theme::ink_on(accent)
 }
 
 /// `#rrggbb` (or `rrggbb`) as a colour.
@@ -159,8 +159,8 @@ pub fn mac_palette(code: i32) -> Option<Rgb> {
     })
 }
 
-/// The macOS default accent, used when `AppleAccentColor` is unset (the multicolour setting draws blue).
-pub const MAC_DEFAULT_ACCENT: Rgb = [0, 122, 255];
+/// The macOS default accent (WCAG-AA accessible Apple blue for white ink).
+pub const MAC_DEFAULT_ACCENT: Rgb = [0x00, 0x68, 0xd6];
 
 /// `defaults read -g AppleAccentColor` printed `4\n`; unknown codes give `None`.
 pub fn parse_mac_accent(out: &str) -> Option<Rgb> {
@@ -168,12 +168,9 @@ pub fn parse_mac_accent(out: &str) -> Option<Rgb> {
 }
 
 fn mac_accent(deadline: Deadline) -> Option<Rgb> {
-    // `defaults` exits non-zero when the key is unset, which `run_helper` reports as `None`: that, and a missing binary, read as
-    // the default blue only on macOS (this function runs nowhere else).
-    match run_helper("defaults", &["read", "-g", "AppleAccentColor"], deadline) {
-        Some(out) => parse_mac_accent(&out),
-        None => Some(MAC_DEFAULT_ACCENT),
-    }
+    // When `AppleAccentColor` is unset, macOS is in Multicolour mode (use the app/theme default).
+    run_helper("defaults", &["read", "-g", "AppleAccentColor"], deadline)
+        .and_then(|out| parse_mac_accent(&out))
 }
 
 // --- Windows -----------------------------------------------------------------------------------------------------------------

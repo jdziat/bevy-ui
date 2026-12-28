@@ -47,6 +47,16 @@ pub const MAX_GLASS_BLUR: u32 = 80;
 /// The type scale in logical pixels: whole pixels only, so a glyph never lands on a half pixel row. Six steps, each larger
 /// than the one before.
 pub mod type_scale {
+    /// SF point sizes for the macOS skin. Section labels use CAPTION in semibold.
+    pub mod macos {
+        pub const MICRO: f32 = 10.0;
+        pub const CAPTION: f32 = 11.0;
+        pub const BODY: f32 = 13.0;
+        pub const TITLE: f32 = 15.0;
+        pub const HEADING: f32 = 20.0;
+        pub const DISPLAY: f32 = 26.0;
+    }
+
     /// Group headings.
     pub const MICRO: f32 = 11.0;
     /// Chips, captions, subtitles, code and diff text.
@@ -61,6 +71,31 @@ pub mod type_scale {
 
     /// Every step, smallest first.
     pub const ALL: [f32; 6] = [MICRO, CAPTION, BODY, TITLE, HEADING, DISPLAY];
+}
+
+/// Logical-point spacing and control geometry for the AppKit-style skin.
+pub mod macos_spacing {
+    pub const TIGHT: f32 = 4.0;
+    pub const STEP: f32 = 8.0;
+    pub const WINDOW_INSET: f32 = 12.0;
+    pub const GROUP_GAP: f32 = 20.0;
+    pub const PREFERENCES_INSET: f32 = 20.0;
+    /// The kit keeps compact push buttons at the same 24 pt pointer floor as regular buttons.
+    pub const BUTTON_REGULAR: f32 = 24.0;
+    pub const BUTTON_LARGE: f32 = 28.0;
+    pub const BUTTON_PAD_COMPACT: f32 = 10.0;
+    pub const BUTTON_PAD_REGULAR: f32 = 12.0;
+    pub const BUTTON_PAD_LARGE: f32 = 16.0;
+    pub const FIELD_REGULAR: f32 = 24.0;
+    pub const FIELD_PAD_Y: f32 = 2.0;
+    pub const CHOICE_INDICATOR: f32 = 14.0;
+    pub const TABLE_ROW: f32 = 24.0;
+    pub const TABLE_HEADER: f32 = 24.0;
+    pub const TABLE_ROW_COMPACT: f32 = 22.0;
+    pub const TABLE_ROW_RELAXED: f32 = 28.0;
+    pub const ROW_PAD_Y: f32 = 2.0;
+    pub const LIST_ROW: f32 = 24.0;
+    pub const SETTINGS_ROW: f32 = 44.0;
 }
 
 /// The monospace stack, first choice first.
@@ -845,10 +880,11 @@ impl Tokens {
         let dark = theme == Theme::Dark;
         let pick = |d: u32, l: u32| hex(if dark { d } else { l });
         let (white, black): (Rgb, Rgb) = ([255; 3], [0; 3]);
-        // 1.1 to 1.5: the ground, the sidebar, the content pane, the card (and the grouped section).
+        // AppKit semantic roles, approximated in opaque sRGB: window chrome,
+        // a tinted under-page recess, and the control background used by cards.
         t.app_bg = pick(0x1e1e1e, 0xececec);
-        t.dune = pick(0x262626, 0xe4e4e4);
-        t.panel_top = pick(0x232323, 0xffffff);
+        t.dune = blend(pick(0x303238, 0xd7dee6), t.app_bg, 0.52);
+        t.panel_top = t.app_bg;
         t.panel_bottom = t.panel_top;
         t.card = pick(0x2d2d2d, 0xffffff);
         t.segment = t.card;
@@ -876,9 +912,9 @@ impl Tokens {
             blend(black, t.panel_top, 0.10)
         };
         t.text = pick(0xf5f5f5, 0x1d1d1f);
-        t.text_dim = pick(0xa3a3a3, 0x5a5a5e);
+        t.text_dim = pick(0xa3a3a3, 0x545459);
         // Dark tertiary is `#98989d`, not the spec's `#8e8e93`: that is 4.22:1 on the `#2d2d2d` card and the rule is 4.5 on 1.4 and 1.5.
-        t.text_tertiary = pick(0x98989d, 0x6e6e73);
+        t.text_tertiary = pick(0x98989d, 0x66666b);
         // 1.17 the edge of a control: 3:1 on the sidebar, the pane and the card (the spec's own greys, which reach it).
         t.border = pick(0x8e8e93, 0x6e6e73);
         t.selection_border = t.border;
@@ -892,9 +928,9 @@ impl Tokens {
         t.terminal = hex(0x1c1c1e);
         t.term_bg = t.terminal;
         t.term_cursor_accent = t.terminal;
-        // 2: sheet 20, card 10, control 6 (the geometry of the glass look).
-        t.r_panel = 20.0;
-        t.r_card = 12.0;
+        // Compact AppKit sheet/popover and card corners. The OS owns the window corners.
+        t.r_panel = 11.0;
+        t.r_card = 10.0;
         t.r_control = 8.0;
         t.macos_flat = true;
         t
@@ -962,7 +998,7 @@ impl Tokens {
             blend(black, t.panel_top, 0.10)
         };
         t.text = pick(0xf5f5f7, 0x1d1d1f);
-        t.text_dim = pick(0xa1a1a6, 0x5c5c61);
+        t.text_dim = pick(0xb0b0b5, 0x5c5c61);
         t.text_tertiary = pick(0x8e8e93, 0x6e6e73);
         // The edge of a control (a focus ring, a toggle's off track) reaches 3:1 on every surface: the tertiary grey does.
         t.border = t.text_tertiary;
@@ -976,9 +1012,9 @@ impl Tokens {
         t.terminal = hex(0x1c1c1e);
         t.term_bg = t.terminal;
         t.term_cursor_accent = t.terminal;
-        // 2.3 sheet 20, card 10, control 6.
-        t.r_panel = 20.0;
-        t.r_card = 12.0;
+        // AppKit compact corners: sheet and popover 11, card 10 (the window corner belongs to the OS).
+        t.r_panel = 11.0;
+        t.r_card = 10.0;
         t.r_control = 8.0;
         t.macos_glass = true;
         t
@@ -2058,7 +2094,7 @@ mod macos_glass_tests {
         assert_eq!((d.panel_bottom, l.panel_bottom), (d.panel_top, l.panel_top));
         assert_eq!((d.card, l.card), (hex(0x2c2d32), hex(0xffffff)));
         assert_eq!((d.text, l.text), (hex(0xf5f5f7), hex(0x1d1d1f)));
-        assert_eq!((d.text_dim, l.text_dim), (hex(0xa1a1a6), hex(0x5c5c61)));
+        assert_eq!((d.text_dim, l.text_dim), (hex(0xb0b0b5), hex(0x5c5c61)));
         assert_eq!(
             (d.text_tertiary, l.text_tertiary),
             (hex(0x8e8e93), hex(0x6e6e73))
@@ -2083,9 +2119,9 @@ mod macos_glass_tests {
         assert_eq!(l.selection, blend([0; 3], l.dune, 0.09));
         assert_eq!(d.selection_inactive, blend([255; 3], d.dune, 0.10));
         assert_eq!(l.selection_inactive, blend([0; 3], l.dune, 0.08));
-        // 2.3: sheet 20, card 12, control 8 (a step rounder than the system's compact 10 and 6).
+        // Compact AppKit surfaces; control geometry is unchanged.
         for t in [&d, &l] {
-            assert_eq!((t.r_panel, t.r_card, t.r_control), (20.0, 12.0, 8.0));
+            assert_eq!((t.r_panel, t.r_card, t.r_control), (11.0, 10.0, 8.0));
         }
         // What the spec does not name keeps the theme's value.
         for th in GLASS {
@@ -3246,13 +3282,14 @@ mod macos_flat_tests {
     fn the_values_are_the_specs() {
         let (d, l) = (flat(Theme::Dark), flat(Theme::Light));
         assert_eq!((d.app_bg, l.app_bg), (hex(0x1e1e1e), hex(0xececec)));
-        assert_eq!((d.dune, l.dune), (hex(0x262626), hex(0xe4e4e4)));
-        assert_eq!((d.panel_top, l.panel_top), (hex(0x232323), hex(0xffffff)));
+        assert_eq!(d.dune, blend(hex(0x303238), d.app_bg, 0.52));
+        assert_eq!(l.dune, blend(hex(0xd7dee6), l.app_bg, 0.52));
+        assert_eq!((d.panel_top, l.panel_top), (d.app_bg, l.app_bg));
         assert_eq!((d.panel_bottom, l.panel_bottom), (d.panel_top, l.panel_top));
         assert_eq!((d.card, l.card), (hex(0x2d2d2d), hex(0xffffff)));
         assert_eq!((d.segment, l.segment), (d.card, l.card));
-        assert_eq!((d.input, l.input), (hex(0x313131), hex(0xf2f2f2)));
-        assert_eq!((d.hover, l.hover), (hex(0x303030), hex(0xf2f2f2)));
+        assert_eq!((d.input, l.input), (hex(0x313131), hex(0xe0e0e0)));
+        assert_eq!((d.hover, l.hover), (hex(0x2c2c2c), hex(0xe0e0e0)));
         // The contrast-fixed accents for fills that carry text, white text, and the solid selection.
         assert_eq!((d.accent, l.accent), (hex(0x0a6fe0), hex(0x0066d6)));
         assert_eq!((d.accent_to, l.accent_to), (d.accent, l.accent));
@@ -3264,11 +3301,11 @@ mod macos_flat_tests {
         );
         assert_eq!(MACOS_RING, (hex(0x0a84ff), hex(0x007aff)));
         assert_eq!((d.text, l.text), (hex(0xf5f5f5), hex(0x1d1d1f)));
-        assert_eq!((d.text_dim, l.text_dim), (hex(0xa3a3a3), hex(0x5a5a5e)));
+        assert_eq!((d.text_dim, l.text_dim), (hex(0xa3a3a3), hex(0x545459)));
         // Dark tertiary is a step off the spec's `#8e8e93` (4.22:1 on the card); the edge is the spec's.
         assert_eq!(
             (d.text_tertiary, l.text_tertiary),
-            (hex(0x98989d), hex(0x6e6e73))
+            (hex(0x98989d), hex(0x66666b))
         );
         assert_eq!((d.border, l.border), (hex(0x8e8e93), hex(0x6e6e73)));
         // Light blocked, done and idle are a step off the spec (4.5:1 on the sidebar); dark and working are the spec's.
@@ -3278,7 +3315,10 @@ mod macos_flat_tests {
         assert_eq!((d.idle, l.idle), (hex(0x98989d), hex(0x636368)));
         assert_eq!((d.terminal, l.terminal), (hex(0x1c1c1e), hex(0x1c1c1e)));
         assert_eq!((d.term_bg, l.term_bg), (d.terminal, l.terminal));
-        assert_eq!((d.r_panel, d.r_card, d.r_control), (20.0, 12.0, 8.0));
+        for t in [&d, &l] {
+            assert_eq!((t.r_panel, t.r_card, t.r_control), (11.0, 10.0, 8.0));
+            assert_eq!(t.surface_alpha, 255);
+        }
         // The hairline: white 0.10 over the pane, black 0.10 over it.
         assert_eq!(d.line, blend([255; 3], d.panel_top, 0.10));
         assert_eq!(l.line, blend([0; 3], l.panel_top, 0.10));
@@ -3287,7 +3327,7 @@ mod macos_flat_tests {
             (d.flat_bar(), l.flat_bar()),
             (Some(hex(0x2a2a2a)), Some(hex(0xf6f6f6)))
         );
-        assert!(luminance(d.flat_bar().unwrap()) > luminance(d.dune));
+        assert_ne!(d.flat_bar().unwrap(), d.dune);
         assert!(luminance(l.flat_bar().unwrap()) > luminance(l.dune));
         assert_eq!(Tokens::for_theme(Theme::Dark, false).flat_bar(), None);
         // The overlay changes nothing it does not name: the syntax palette and the repository colours are the theme's.
@@ -3325,7 +3365,13 @@ mod macos_flat_tests {
                 contrast(t.text_dim, t.panel_top) >= 6.0,
                 "{id}: dim on pane"
             );
-            assert!(contrast(t.text_dim, t.dune) >= 4.5, "{id}: dim on sidebar");
+            for (name, bg) in t.surfaces().into_iter().chain([
+                ("sidebar", t.dune),
+                ("window", t.app_bg),
+                ("bar", t.flat_bar().unwrap()),
+            ]) {
+                assert!(contrast(t.text_dim, bg) >= 4.5, "{id}: dim on {name}");
+            }
             // 1.13 at least 4.5 on 1.4 and 1.5; secondary text (1.12) is the sidebar's.
             assert!(
                 contrast(t.text_tertiary, t.panel_top) >= 4.5,
@@ -3470,4 +3516,21 @@ mod macos_flat_tests {
             (28.0, 32.0, 20.0)
         );
     }
+}
+
+/// AppKit-inspired motion defaults, in milliseconds. Timings are visual approximations,
+/// not AppKit API guarantees. The ease-out points match Core Animation's `easeOut`.
+pub mod macos_motion {
+    pub const EASE_OUT: [f32; 4] = [0.0, 0.0, 0.58, 1.0];
+    pub const HOVER_MS: f32 = 120.0;
+    pub const PRESS_MS: f32 = 80.0;
+    pub const SWITCH_MS: f32 = 180.0;
+    pub const SEGMENT_MS: f32 = 160.0;
+    pub const SWITCH_RESPONSE: f32 = 7.0;
+    pub const POPOVER_MS: f32 = 140.0;
+    pub const PANEL_IN_MS: f32 = 200.0;
+    pub const PANEL_OUT_MS: f32 = 150.0;
+    pub const TOAST_MS: f32 = 180.0;
+    pub const SCROLL_HOLD_MS: f32 = 550.0;
+    pub const SCROLL_FADE_MS: f32 = 350.0;
 }

@@ -1,34 +1,28 @@
-//! A ready-made Appearance page an app can drop into its settings, and the file it is saved in.
-//!
-//! The page edits a [`LookSettings`]: theme (the system choice, the built-in themes and every user theme on disk), style (the OS
-//! skin, or Auto), text size, reduced motion and the system accent. Every control is a kit widget, so the page itself follows the
-//! look it edits.
-//!
-//! The file is `appearance.json` beside the themes folder. It is small, plain JSON, and read leniently: an unknown or broken
-//! value reads as its default, so a bad edit never stops the app from starting.
+//! Ready-made native Bevy ECS Appearance settings panel and `appearance.json` persistence.
 
 use std::path::{Path, PathBuf};
 
+use bevy::prelude::*;
+use bevy::ui_widgets::ValueChange;
 use bevy_ui_core::look::LookSettings;
 use bevy_ui_core::skin::{Skin, SkinChoice};
-use bevy_ui_core::tokens::{Rgb, Theme, ThemeChoice, Tokens};
+use bevy_ui_core::tokens::{Rgb, Theme, ThemeChoice};
 use bevy_ui_core::usertheme::ThemeSet;
-use bevy_ui_kit::button::Motion;
-use bevy_ui_kit::egui::{self, RichText, Ui};
-use bevy_ui_kit::pane::rgb;
-use bevy_ui_kit::select::Select;
-use bevy_ui_kit::toggle::{Segmented, Toggle, ToggleKind};
+use bevy_ui_kit::select::UiSelect;
+use bevy_ui_kit::slider::UiStepper;
+use bevy_ui_kit::theme::TextRole;
+use bevy_ui_kit::toggle::{UiSegmented, UiToggle};
 use serde_json::{Value, json};
 
-/// The text sizes the page offers, as (label, scale).
+/// The text sizes the page offers, as `(label, scale)`.
 pub const TEXT_SIZES: [(&str, f32); 4] = [
-    ("Small", 0.9),
-    ("Default", 1.0),
-    ("Large", 1.15),
-    ("Larger", 1.3),
+    ("Small", 0.9_f32),
+    ("Default", 1.0_f32),
+    ("Large", 1.15_f32),
+    ("Larger", 1.3_f32),
 ];
 
-/// The theme choices the page lists, in order: the two system choices, the built-ins, then the user themes.
+/// The theme choices listed in order: system choices, built-ins, then user themes.
 pub fn theme_choices(themes: &ThemeSet) -> Vec<(String, ThemeChoice)> {
     let mut out = vec![
         ("Match system".to_string(), ThemeChoice::System),
@@ -59,126 +53,189 @@ pub fn skin_choices() -> [(&'static str, SkinChoice); 5] {
     ]
 }
 
-fn row(ui: &mut Ui, t: &Tokens, label: &str, hint: Option<&str>) {
-    ui.vertical(|ui| {
-        ui.label(RichText::new(label).color(rgb(t.text)));
-        if let Some(h) = hint {
-            ui.label(
-                RichText::new(h)
-                    .size(bevy_ui_kit::theme::sizes(ui.ctx()).caption)
-                    .color(rgb(t.text_dim)),
-            );
-        }
-    });
+fn spawn_row(
+    parent: &mut ChildSpawnerCommands,
+    label: &str,
+    hint: Option<&str>,
+    control: impl FnOnce(&mut ChildSpawnerCommands),
+) {
+    parent
+        .spawn(Node {
+            width: Val::Percent(100.0_f32),
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(16.0_f32),
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(2.0_f32),
+                flex_shrink: 1.0_f32,
+                ..default()
+            })
+            .with_children(|lhs| {
+                lhs.spawn((
+                    Text::new(label.to_string()),
+                    TextFont::default(),
+                    TextColor::WHITE,
+                    TextRole::semibold(),
+                ));
+                if let Some(h) = hint {
+                    lhs.spawn((
+                        Text::new(h.to_string()),
+                        TextFont::default(),
+                        TextColor::WHITE,
+                        TextRole::caption(),
+                    ));
+                }
+            });
+            control(row);
+        });
 }
 
-/// Draw the page. Returns true when `settings` changed.
-pub fn panel(
-    ui: &mut Ui,
-    t: &Tokens,
-    motion: Motion,
-    settings: &mut LookSettings,
+/// Spawn a live Appearance settings panel bound directly to [`crate::UiSettings`].
+pub fn spawn_panel(
+    parent: &mut ChildSpawnerCommands,
+    settings: &LookSettings,
     themes: &ThemeSet,
-) -> bool {
-    let before = settings.clone();
-    egui::Grid::new("bevy-ui-appearance")
-        .num_columns(2)
-        .spacing([24.0, 14.0])
-        .min_col_width(160.0)
-        .show(ui, |ui| {
-            // Theme.
-            row(
-                ui,
-                t,
+) -> Entity {
+    let choices = theme_choices(themes);
+    let theme_labels: Vec<String> = choices.iter().map(|(l, _)| l.clone()).collect();
+    let theme_idx = choices
+        .iter()
+        .position(|(_, c)| *c == settings.theme)
+        .unwrap_or(0);
+    let choice_values: Vec<ThemeChoice> = choices.into_iter().map(|(_, c)| c).collect();
+
+    let skins = skin_choices();
+    let skin_labels: Vec<&str> = skins.iter().map(|(l, _)| *l).collect();
+    let skin_idx = skins
+        .iter()
+        .position(|(_, s)| *s == settings.skin)
+        .unwrap_or(0);
+
+    let size_labels: Vec<&str> = TEXT_SIZES.iter().map(|(l, _)| *l).collect();
+    let size_idx = TEXT_SIZES
+        .iter()
+        .enumerate()
+        .min_by(|a, b| {
+            (a.1.1 - settings.text_scale)
+                .abs()
+                .total_cmp(&(b.1.1 - settings.text_scale).abs())
+        })
+        .map_or(1, |(i, _)| i);
+
+    let motion_idx = match settings.reduced_motion {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
+    };
+    let follow_accent = settings.follow_os_accent;
+    let zoom_pct = (settings.zoom * 100.0_f32).round();
+
+    parent
+        .spawn(Node {
+            width: Val::Percent(100.0_f32),
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(14.0_f32),
+            ..default()
+        })
+        .with_children(|col| {
+            spawn_row(
+                col,
                 "Theme",
                 Some("Your theme files are listed after the built-in ones."),
+                |r| {
+                    let e = UiSelect::new("Theme", theme_labels, theme_idx)
+                        .width(220.0_f32)
+                        .spawn_in(r);
+                    r.commands().entity(e).observe(
+                        move |ev: On<ValueChange<usize>>,
+                              mut ui_settings: ResMut<crate::UiSettings>| {
+                            if let Some(c) = choice_values.get(ev.value) {
+                                ui_settings.0.theme = c.clone();
+                            }
+                        },
+                    );
+                },
             );
-            let choices = theme_choices(themes);
-            let labels: Vec<&str> = choices.iter().map(|(l, _)| l.as_str()).collect();
-            let mut at = choices
-                .iter()
-                .position(|(_, c)| *c == settings.theme)
-                .unwrap_or(0);
-            Select::new("Theme", &labels)
-                .width(240.0)
-                .id_salt("appearance-theme")
-                .show(ui, t, motion, &mut at);
-            if let Some((_, c)) = choices.get(at) {
-                settings.theme = c.clone();
-            }
-            ui.end_row();
 
-            // Style.
-            row(ui, t, "Style", Some("Auto follows the system you run on."));
-            let skins = skin_choices();
-            let names: Vec<&str> = skins.iter().map(|(l, _)| *l).collect();
-            let mut at = skins
-                .iter()
-                .position(|(_, s)| *s == settings.skin)
-                .unwrap_or(0);
-            Segmented::new("Style", &names).show(ui, t, &mut at);
-            settings.skin = skins[at.min(skins.len() - 1)].1;
-            ui.end_row();
+            spawn_row(
+                col,
+                "Style",
+                Some("Auto follows the system you run on."),
+                |r| {
+                    let e = UiSegmented::text_options("Style", skin_labels, skin_idx).spawn_in(r);
+                    r.commands().entity(e).observe(
+                        move |ev: On<ValueChange<usize>>,
+                              mut ui_settings: ResMut<crate::UiSettings>| {
+                            if let Some((_, skin)) = skins.get(ev.value) {
+                                ui_settings.0.skin = *skin;
+                            }
+                        },
+                    );
+                },
+            );
 
-            // Text size.
-            row(ui, t, "Text size", None);
-            let names: Vec<&str> = TEXT_SIZES.iter().map(|(l, _)| *l).collect();
-            let mut at = TEXT_SIZES
-                .iter()
-                .enumerate()
-                .min_by(|a, b| {
-                    (a.1.1 - settings.text_scale)
-                        .abs()
-                        .total_cmp(&(b.1.1 - settings.text_scale).abs())
-                })
-                .map_or(1, |(i, _)| i);
-            let was = at;
-            Segmented::new("Text size", &names).show(ui, t, &mut at);
-            if at != was {
-                settings.text_scale = TEXT_SIZES[at].1;
-            }
-            ui.end_row();
+            spawn_row(col, "Text size", None, |r| {
+                let e = UiSegmented::text_options("Text size", size_labels, size_idx).spawn_in(r);
+                r.commands().entity(e).observe(
+                    |ev: On<ValueChange<usize>>, mut ui_settings: ResMut<crate::UiSettings>| {
+                        if let Some((_, scale)) = TEXT_SIZES.get(ev.value) {
+                            ui_settings.0.text_scale = *scale;
+                        }
+                    },
+                );
+            });
 
-            // Motion.
-            row(
-                ui,
-                t,
+            spawn_row(col, "Interface zoom (%)", None, |r| {
+                let e = UiStepper::new("Interface zoom", zoom_pct, 50.0_f32, 300.0_f32, 10.0_f32)
+                    .spawn_in(r);
+                r.commands().entity(e).observe(
+                    |ev: On<ValueChange<f32>>, mut ui_settings: ResMut<crate::UiSettings>| {
+                        ui_settings.0.zoom = bevy_ui_core::look::clamp_zoom(ev.value / 100.0_f32);
+                    },
+                );
+            });
+
+            spawn_row(
+                col,
                 "Reduce motion",
                 Some("Match system follows the accessibility setting."),
+                |r| {
+                    let e = UiSegmented::text_options(
+                        "Reduce motion",
+                        ["Match system", "On", "Off"],
+                        motion_idx,
+                    )
+                    .spawn_in(r);
+                    r.commands().entity(e).observe(
+                        |ev: On<ValueChange<usize>>, mut ui_settings: ResMut<crate::UiSettings>| {
+                            ui_settings.0.reduced_motion =
+                                [None, Some(true), Some(false)][ev.value.min(2)];
+                        },
+                    );
+                },
             );
-            let names = ["Match system", "On", "Off"];
-            let mut at = match settings.reduced_motion {
-                None => 0,
-                Some(true) => 1,
-                Some(false) => 2,
-            };
-            Segmented::new("Reduce motion", &names).show(ui, t, &mut at);
-            settings.reduced_motion = [None, Some(true), Some(false)][at.min(2)];
-            ui.end_row();
 
-            // Accent.
-            row(ui, t, "Use the system accent colour", None);
-            let resp = Toggle::new(
-                ToggleKind::Switch,
-                settings.follow_os_accent,
-                "Use the system accent colour",
-            )
-            .id_salt("appearance-accent")
-            .show(ui, t, motion);
-            if resp.clicked() {
-                settings.follow_os_accent = !settings.follow_os_accent;
-            }
-            ui.end_row();
-        });
-    *settings != before
+            spawn_row(col, "Use the system accent colour", None, |r| {
+                let e = UiToggle::switch("Use the system accent colour", follow_accent).spawn_in(r);
+                r.commands().entity(e).observe(
+                    |ev: On<ValueChange<bool>>, mut ui_settings: ResMut<crate::UiSettings>| {
+                        ui_settings.0.follow_os_accent = ev.value;
+                    },
+                );
+            });
+        })
+        .id()
 }
 
 // ---- the file ----
 
-/// The file name beside the themes folder.
 pub const FILE: &str = "appearance.json";
 
-/// The settings as the file stores them.
 pub fn to_json(s: &LookSettings) -> Value {
     let theme = match &s.theme {
         ThemeChoice::System => "system".to_string(),
@@ -197,7 +254,6 @@ pub fn to_json(s: &LookSettings) -> Value {
     })
 }
 
-/// Read the file's JSON over `base`: every key that is there and valid replaces the base's value; the rest keep it.
 pub fn from_json(v: &Value, base: &LookSettings) -> LookSettings {
     let mut s = base.clone();
     if let Some(t) = v.get("theme").and_then(Value::as_str) {
@@ -232,12 +288,10 @@ fn parse_hex(s: &str) -> Option<Rgb> {
     crate::os::parse_hex(s)
 }
 
-/// Where an app's appearance file lives: beside its themes folder.
 pub fn file_for(themes_dir: &Path) -> Option<PathBuf> {
     themes_dir.parent().map(|p| p.join(FILE))
 }
 
-/// Read the file over `base`; a missing or unreadable file is `base`.
 pub fn load(path: &Path, base: &LookSettings) -> LookSettings {
     std::fs::read(path)
         .ok()
@@ -245,7 +299,6 @@ pub fn load(path: &Path, base: &LookSettings) -> LookSettings {
         .map_or_else(|| base.clone(), |v| from_json(&v, base))
 }
 
-/// Write the file, creating its folder. The write goes to a temporary file first, so a crash never leaves half a file.
 pub fn save(path: &Path, s: &LookSettings) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -265,8 +318,8 @@ mod tests {
         let s = LookSettings {
             theme: ThemeChoice::User("ocean".into()),
             skin: SkinChoice::Fixed(Skin::Kde),
-            text_scale: 1.15,
-            zoom: 1.25,
+            text_scale: 1.15_f32,
+            zoom: 1.25_f32,
             reduced_motion: Some(true),
             accent: Some([1, 2, 3]),
             follow_os_accent: false,
@@ -283,8 +336,8 @@ mod tests {
         let s = from_json(&v, &LookSettings::default());
         assert_eq!(s.theme, ThemeChoice::System);
         assert_eq!(s.skin, SkinChoice::Auto, "an unknown skin is Auto");
-        assert_eq!(s.text_scale, 1.0);
-        assert_eq!(s.zoom, 1.0);
+        assert_eq!(s.text_scale, 1.0_f32);
+        assert_eq!(s.zoom, 1.0_f32);
         assert_eq!(s.reduced_motion, None);
         assert_eq!(s.accent, None);
     }
@@ -294,7 +347,7 @@ mod tests {
         let s = from_json(&json!({"zoom": 99.0}), &LookSettings::default());
         assert_eq!(s.zoom, bevy_ui_core::look::ZOOM_MAX);
         let s = from_json(&json!({"zoom": 1.1}), &LookSettings::default());
-        assert_eq!(s.zoom, 1.1);
+        assert_eq!(s.zoom, 1.1_f32);
     }
 
     #[test]
@@ -325,20 +378,20 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_draws_headless_in_every_skin() {
+    fn the_panel_spawns_headless_in_every_skin() {
         for skin in Skin::all() {
-            let ctx = egui::Context::default();
-            let t = Tokens::for_look(Theme::Dark, false, skin);
-            bevy_ui_kit::theme::install_look_fonts(&ctx, skin, false);
-            bevy_ui_kit::theme::apply(&ctx, &t, &skin.metrics(), 1.0, true);
-            let mut s = LookSettings::default();
-            for _ in 0..2 {
-                let _ = ctx.run(egui::RawInput::default(), |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        assert!(!panel(ui, &t, Motion::REDUCED, &mut s, &ThemeSet::new()));
-                    });
-                });
-            }
+            let mut app = bevy_ui_kit::testing::TestUiApp::new();
+            app.world_mut()
+                .insert_resource(crate::UiSettings(LookSettings {
+                    skin: SkinChoice::Fixed(skin),
+                    ..Default::default()
+                }));
+            let s = LookSettings {
+                skin: SkinChoice::Fixed(skin),
+                ..Default::default()
+            };
+            let panel_e = app.spawn_ui(|p| spawn_panel(p, &s, &ThemeSet::new()));
+            assert!(app.world().get_entity(panel_e).is_ok());
         }
     }
 }
