@@ -2162,8 +2162,7 @@ fn escape_closes_a_popover_owned_by_a_popover_before_its_owner() {
         (first, out.unwrap())
     };
     let (first, second_button) = first_button;
-    app.world_mut().flush();
-    app.tick_n(2);
+    // Open both before Update: raising the first above the sheet must also raise the second.
     let second = UiPopover::at(140.0_f32, 140.0_f32)
         .owned_by(second_button)
         .spawn_overlay(&mut app.world_mut().commands(), |_| {});
@@ -2191,6 +2190,78 @@ fn escape_closes_a_popover_owned_by_a_popover_before_its_owner() {
         app.world().get_entity(first).is_ok(),
         "the outer popover stays open"
     );
+    assert!(
+        app.world().get_entity(sheet).is_ok(),
+        "the sheet stays open"
+    );
+}
+
+#[test]
+fn escape_closes_a_three_level_popover_chain_innermost_first_when_opened_in_one_frame() {
+    use bevy::input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    };
+
+    let mut app = TestUiApp::with_primary_window();
+    let mut sheet_button = None;
+    let sheet =
+        UiSheet::new("Appearance").spawn_overlay(&mut app.world_mut().commands(), None, |body| {
+            sheet_button = Some(UiButton::secondary("Open first").spawn_in(body));
+        });
+    app.world_mut().flush();
+    app.tick_n(2);
+
+    // Build the whole chain before the next tick, so no level has a frame to stack itself.
+    let mut first_button = None;
+    let first = UiPopover::at(100.0_f32, 100.0_f32)
+        .owned_by(sheet_button.unwrap())
+        .spawn_overlay(&mut app.world_mut().commands(), |b| {
+            first_button = Some(UiButton::secondary("Open second").spawn_in(b));
+        });
+    app.world_mut().flush();
+    let mut second_button = None;
+    let second = UiPopover::at(140.0_f32, 140.0_f32)
+        .owned_by(first_button.unwrap())
+        .spawn_overlay(&mut app.world_mut().commands(), |b| {
+            second_button = Some(UiButton::secondary("Open third").spawn_in(b));
+        });
+    app.world_mut().flush();
+    let third = UiPopover::at(180.0_f32, 180.0_f32)
+        .owned_by(second_button.unwrap())
+        .spawn_overlay(&mut app.world_mut().commands(), |_| {});
+    app.world_mut().flush();
+    app.tick_n(2);
+
+    let z = |e| app.world().get::<GlobalZIndex>(e).unwrap().0;
+    assert!(
+        z(third) > z(second) && z(second) > z(first) && z(first) > z(sheet),
+        "each owned popover renders above its owner: sheet {} first {} second {} third {}",
+        z(sheet),
+        z(first),
+        z(second),
+        z(third)
+    );
+
+    for (closed, open) in [(third, second), (second, first)] {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: Key::Escape,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.tick();
+        assert!(
+            app.world().get_entity(closed).is_err(),
+            "innermost closes first"
+        );
+        assert!(
+            app.world().get_entity(open).is_ok(),
+            "the next outer one stays open"
+        );
+    }
     assert!(
         app.world().get_entity(sheet).is_ok(),
         "the sheet stays open"
