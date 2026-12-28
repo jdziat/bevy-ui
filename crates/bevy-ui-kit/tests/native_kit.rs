@@ -2051,6 +2051,32 @@ fn orphaned_accessible_nodes(app: &TestUiApp, root: Entity) -> Vec<Entity> {
 }
 
 #[test]
+fn orphan_walk_flags_an_accessible_child_under_an_inaccessible_parent() {
+    let mut app = TestUiApp::with_primary_window();
+    let root = app
+        .world_mut()
+        .spawn((
+            Node::default(),
+            bevy::a11y::AccessibilityNode::from(accesskit::Node::new(accesskit::Role::Dialog)),
+        ))
+        .id();
+    let plain = app.world_mut().spawn((Node::default(), ChildOf(root))).id();
+    let orphan = app
+        .world_mut()
+        .spawn((
+            Node::default(),
+            bevy::a11y::AccessibilityNode::from(accesskit::Node::new(accesskit::Role::Button)),
+            ChildOf(plain),
+        ))
+        .id();
+    assert_eq!(
+        orphaned_accessible_nodes(&app, root),
+        vec![orphan],
+        "the walk reports a button whose parent is not accessible"
+    );
+}
+
+#[test]
 fn overlay_bodies_have_no_orphaned_accessible_nodes() {
     let mut app = TestUiApp::with_primary_window();
     let dialog = UiDialog::new("Delete file?", "This cannot be undone.")
@@ -2073,6 +2099,15 @@ fn overlay_bodies_have_no_orphaned_accessible_nodes() {
     let keysheet = UiKeySheet::new(bevy_ui_core::keys::command_keys())
         .title("Shortcuts")
         .spawn_overlay(&mut app.world_mut().commands(), None);
+    let popover =
+        UiPopover::at(100.0_f32, 100.0_f32).spawn_overlay(&mut app.world_mut().commands(), |b| {
+            UiButton::secondary("Popover action").spawn_in(b);
+        });
+    let trigger = app.spawn_ui(|p| UiSelect::new("Theme", ["Light", "Dark"], 0).spawn_in(p));
+    app.activate(trigger);
+    let option = app.find_a11y(Role::ListBoxOption, "Light").expect("option");
+    let panel = app.world().get::<ChildOf>(option).unwrap().parent();
+    let select_root = app.world().get::<ChildOf>(panel).unwrap().parent();
     app.world_mut().flush();
     app.tick_n(3);
     for (name, root) in [
@@ -2080,6 +2115,8 @@ fn overlay_bodies_have_no_orphaned_accessible_nodes() {
         ("sheet", sheet),
         ("palette", palette),
         ("keysheet", keysheet),
+        ("popover", popover),
+        ("select", select_root),
     ] {
         let orphans = orphaned_accessible_nodes(&app, root);
         let labels: Vec<String> = orphans
